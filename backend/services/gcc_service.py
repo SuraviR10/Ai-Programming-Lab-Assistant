@@ -3,7 +3,9 @@ import os
 import re
 import uuid
 import time
+import shutil
 import tempfile
+import threading
 
 TEMP_DIR = os.path.join(tempfile.gettempdir(), "ai_lab_compiler")
 
@@ -16,6 +18,181 @@ if os.name == "nt":
         ctypes.windll.kernel32.SetErrorMode(_SEM_FAILCRITICALERRORS | _SEM_NOGPFAULTERRORBOX)
     except Exception:
         pass
+
+_GCC_CACHE_LOCK = threading.Lock()
+_GCC_CACHE: dict | None = None
+
+_WINDOWS_GCC_CANDIDATES = [
+    r"C:\msys64\ucrt64\bin\gcc.exe",
+    r"C:\msys64\mingw64\bin\gcc.exe",
+    r"C:\msys64\clang64\bin\gcc.exe",
+    r"C:\msys64\mingw32\bin\gcc.exe",
+    r"C:\mingw64\bin\gcc.exe",
+    r"C:\TDM-GCC-64\bin\gcc.exe",
+    r"C:\CodeBlocks\MinGW\bin\gcc.exe",
+    r"C:\Program Files\CodeBlocks\MinGW\bin\gcc.exe",
+    r"C:\Program Files (x86)\Dev-Cpp\MinGW64\bin\gcc.exe",
+    r"C:\MinGW\bin\gcc.exe",
+]
+
+
+def _build_gcc_env(gcc_path: str | None) -> dict:
+    """
+    Returns a copy of os.environ with the resolved GCC bin directory prepended to PATH.
+    Prevents Windows 'cannot execute cc1', silent exit-code-1 failures, and DLL mismatches
+    when multiple toolchains (e.g. broken C:\\MinGW\\bin + working C:\\msys64\\ucrt64\\bin)
+    exist or when the server starts without GCC in PATH.
+    """
+    env = dict(os.environ)
+    if gcc_path:
+        gcc_bin = os.path.dirname(os.path.abspath(gcc_path))
+        if gcc_bin and os.path.isdir(gcc_bin):
+            current_path = env.get("PATH", "")
+            parts = [p for p in current_path.split(os.pathsep) if p and os.path.normcase(os.path.abspath(p)) != os.path.normcase(os.path.abspath(gcc_bin))]
+            env["PATH"] = os.pathsep.join([gcc_bin] + parts)
+    return env
+
+
+def _iter_gcc_candidates() -> list[str]:
+    """Builds an ordered, deduplicated list of candidate GCC executable paths."""
+    seen = set()
+    candidates = []
+
+    def _add(p: str | None):
+        if not p:
+            return
+        norm = os.path.normcase(os.path.abspath(p))
+        if norm not in seen and os.path.isfile(p):
+            seen.add(norm)
+            candidates.append(os.path.abspath(p))
+
+    # 1. Explicit override via GCC_PATH env var
+    env_override = os.getenv("GCC_PATH", "").strip().strip('"')
+    if env_override:
+        if os.path.isdir(env_override):
+            exe = "gcc.exe" if os.name == "nt" else "gcc"
+            _add(os.path.join(env_override, exe))
+        else:
+            _add(env_override)
+
+    # 2. All gcc executables found along PATH (not just the first one)
+    exe_names = ["gcc.exe", "gcc"] if os.name == "nt" else ["gcc"]
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        directory = directory.strip().strip('"')
+        if not directory or not os.path.isdir(directory):
+            continue
+        for name in exe_names:
+            _add(os.path.join(directory, name))
+
+    # 3. shutil.which fallback (handles PATHEXT edge cases)
+    which_gcc = shutil.which("gcc")
+    if which_gcc:
+        _add(which_gcc)
+
+    # 4. Well-known Windows MinGW / MSYS2 install locations
+    if os.name == "nt":
+        for p in _WINDOWS_GCC_CANDIDATES:
+            _add(p)
+
+    return candidates
+
+
+def _probe_gcc_candidate(gcc_path: str) -> tuple[bool, str | None, str | None]:
+    """
+    Verifies that a candidate GCC binary actually runs and can compile a trivial C file.
+    Returns (is_working, version_line, error_reason).
+    """
+    env = _build_gcc_env(gcc_path)
+    try:
+        ver_res = subprocess.run(
+            [gcc_path, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=5,
+        )
+        if ver_res.returncode != 0:
+            detail = (ver_res.stderr or ver_res.stdout or "").strip().splitlines()
+            return False, None, (detail[0] if detail else f"exit code {ver_res.returncode}")
+        version_line = (ver_res.stdout or "").splitlines()[0].strip() if ver_res.stdout else "gcc"
+    except OSError as e:
+        return False, None, f"OSError: {e}"
+    except Exception as e:
+        return False, None, str(e)
+
+    # Quick compile probe to confirm cc1/ld/DLLs work (catches partial or broken installs)
+    probe_dir = tempfile.gettempdir()
+    probe_id = f"ailab_probe_{uuid.uuid4().hex}"
+    probe_c = os.path.join(probe_dir, f"{probe_id}.c")
+    probe_out = os.path.join(probe_dir, f"{probe_id}.exe" if os.name == "nt" else probe_id)
+    try:
+        with open(probe_c, "w", encoding="utf-8") as f:
+            f.write("int main(void){return 0;}\n")
+        comp_res = subprocess.run(
+            [gcc_path, probe_c, "-o", probe_out],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=10,
+        )
+        if comp_res.returncode != 0:
+            err = (comp_res.stderr or comp_res.stdout or "").strip().splitlines()
+            return False, version_line, (err[0] if err else f"compile probe failed (exit code {comp_res.returncode})")
+        return True, version_line, None
+    except OSError as e:
+        return False, version_line, f"OSError during compile probe: {e}"
+    except Exception as e:
+        return False, version_line, str(e)
+    finally:
+        for p in (probe_c, probe_out):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except Exception:
+                pass
+
+
+def get_gcc_info(force_refresh: bool = False) -> dict:
+    """
+    Discovers, verifies, and caches a working GCC toolchain.
+    Automatically skips broken installations (e.g. Windows WinError 623 MinGW installs).
+    """
+    global _GCC_CACHE
+    with _GCC_CACHE_LOCK:
+        if _GCC_CACHE is not None and not force_refresh:
+            cached_path = _GCC_CACHE.get("path")
+            if cached_path is None or os.path.isfile(cached_path):
+                return dict(_GCC_CACHE)
+
+        skipped = []
+        for candidate in _iter_gcc_candidates():
+            ok, version, reason = _probe_gcc_candidate(candidate)
+            if ok:
+                _GCC_CACHE = {
+                    "available": True,
+                    "path": candidate,
+                    "version": version,
+                    "skipped": skipped,
+                }
+                return dict(_GCC_CACHE)
+            skipped.append({"path": candidate, "reason": reason})
+
+        _GCC_CACHE = {
+            "available": False,
+            "path": None,
+            "version": None,
+            "skipped": skipped,
+        }
+        return dict(_GCC_CACHE)
+
+
+def resolve_gcc(force_refresh: bool = False) -> str | None:
+    """Returns the verified path to a working gcc executable, or None if unavailable."""
+    return get_gcc_info(force_refresh=force_refresh).get("path")
 
 
 def parse_gcc_diagnostics(raw_stderr: str, src_path: str, file_id: str) -> dict:
@@ -145,25 +322,68 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
         with open(src_path, "w", encoding="utf-8") as f:
             f.write(code)
 
-        # 1. Compile with -Wall -Wextra and link math library (-lm)
-        compile_cmd = ["gcc", "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path, "-lm"]
-        compile_result = subprocess.run(
-            compile_cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-        )
+        # 0. Resolve a verified working GCC compiler (skips broken installs like WinError 623 MinGW)
+        gcc_info = get_gcc_info()
+        gcc_path = gcc_info.get("path")
+        if not gcc_path:
+            skipped = gcc_info.get("skipped") or []
+            details = ""
+            if skipped:
+                detail_lines = [f"  - {s['path']}: {s['reason']}" for s in skipped]
+                details = "\nDetected compiler(s) failed verification:\n" + "\n".join(detail_lines)
+            return {
+                "success": False,
+                "compiler_error": (
+                    "No working GCC/MinGW compiler found. Please ensure MSYS2 UCRT64 or MinGW-w64 is installed "
+                    "and working (or set GCC_PATH in .env)." + details
+                ),
+                "line": None,
+                "errors": [],
+                "warnings": [],
+                "execution_time_ms": 0,
+            }
 
-        # If -lm caused an issue on an unusual toolchain, retry without -lm
-        if compile_result.returncode != 0 and "cannot find -lm" in (compile_result.stderr or "").lower():
+        gcc_env = _build_gcc_env(gcc_path)
+
+        # 1. Compile with -Wall -Wextra and link math library (-lm)
+        compile_cmd = [gcc_path, "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path, "-lm"]
+        try:
             compile_result = subprocess.run(
-                ["gcc", "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path],
+                compile_cmd,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=gcc_env,
+                timeout=15,
+            )
+        except OSError:
+            # Cached compiler may have moved or broken — refresh once and retry
+            gcc_info = get_gcc_info(force_refresh=True)
+            gcc_path = gcc_info.get("path")
+            if not gcc_path:
+                raise FileNotFoundError("No working GCC compiler available after refresh.")
+            gcc_env = _build_gcc_env(gcc_path)
+            compile_cmd[0] = gcc_path
+            compile_result = subprocess.run(
+                compile_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=gcc_env,
+                timeout=15,
+            )
+
+        # If -lm caused an issue on an unusual toolchain, retry without -lm
+        if compile_result.returncode != 0 and "cannot find -lm" in (compile_result.stderr or "").lower():
+            compile_result = subprocess.run(
+                [gcc_path, "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=gcc_env,
                 timeout=15,
             )
 
@@ -171,21 +391,29 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
         parsed_warnings = diag["warnings"]
 
         if compile_result.returncode != 0:
+            err_text = diag["clean_text"]
+            if not err_text:
+                stdout_hint = (compile_result.stdout or "").strip()
+                err_text = stdout_hint or (
+                    f"GCC compiler ({gcc_path}) exited with code {compile_result.returncode} without printing an error. "
+                    "This usually means a missing toolchain DLL, broken MinGW installation, or antivirus blocking cc1.exe."
+                )
             return {
                 "success": False,
-                "compiler_error": diag["clean_text"] or "Compilation failed.",
+                "compiler_error": err_text,
                 "line": diag["first_error_line"],
                 "errors": diag["errors"],
                 "warnings": parsed_warnings,
                 "execution_time_ms": round((time.time() - start_time) * 1000, 2),
             }
 
-        # 2. Execute compiled binary with optional stdin
+        # 2. Execute compiled binary with optional stdin (using gcc_env so runtime DLLs resolve)
         run_kwargs = {
             "capture_output": True,
             "text": True,
             "encoding": "utf-8",
             "errors": "replace",
+            "env": gcc_env,
             "timeout": timeout_sec,
         }
         if input_data is not None and input_data != "":
@@ -223,7 +451,7 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
     except FileNotFoundError:
         return {
             "success": False,
-            "compiler_error": "GCC compiler not found. Please verify MinGW/GCC installation and PATH.",
+            "compiler_error": "No working GCC/MinGW compiler found. Please ensure MSYS2 UCRT64 or MinGW-w64 is installed and working (or set GCC_PATH in .env).",
             "line": None,
             "errors": [],
             "warnings": [],

@@ -45,11 +45,11 @@ app.include_router(faculty_router)
 # ── Health Check ───────────────────────────────────────────────
 @app.get("/api/health")
 def health():
-    import shutil
     from database import SessionLocal, Problem, DATABASE_URL
     from services.groq_service import is_groq_configured
+    from services.gcc_service import get_gcc_info
 
-    gcc_available = shutil.which("gcc") is not None
+    gcc_info = get_gcc_info()
     groq_configured = is_groq_configured()
     db_type = "postgresql" if "postgresql" in DATABASE_URL else "sqlite"
     problem_count = 0
@@ -63,7 +63,9 @@ def health():
     return {
         "status": "ok",
         "matrix": "active",
-        "gcc_available": gcc_available,
+        "gcc_available": gcc_info.get("available", False),
+        "gcc_path": gcc_info.get("path"),
+        "gcc_version": gcc_info.get("version"),
         "groq_configured": groq_configured,
         "database": db_type,
         "active_problems": problem_count

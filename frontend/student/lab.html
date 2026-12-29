@@ -480,9 +480,9 @@
     </div>
 
     <div class="lab-header-right">
-      <div style="display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--neon-emerald);">
-        <span class="status-dot online"></span>
-        GCC MinGW Online
+      <div id="gcc-status-wrap" style="display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--neon-emerald);" title="Checking compiler status...">
+        <span class="status-dot online" id="gcc-status-dot"></span>
+        <span id="gcc-status-text">Checking GCC...</span>
       </div>
     </div>
   </header>
@@ -1584,8 +1584,36 @@
       }
     }
 
+    // ── Check Live GCC Compiler Status ─────────────────────────
+    async function checkCompilerStatus() {
+      const wrap = document.getElementById('gcc-status-wrap');
+      const dot = document.getElementById('gcc-status-dot');
+      const txt = document.getElementById('gcc-status-text');
+      if (!wrap || !dot || !txt) return;
+      try {
+        const health = await API.getHealth();
+        if (health && health.gcc_available) {
+          dot.className = 'status-dot online';
+          wrap.style.color = 'var(--neon-emerald)';
+          txt.textContent = 'GCC Ready';
+          wrap.title = [health.gcc_version, health.gcc_path].filter(Boolean).join('\n');
+        } else {
+          dot.className = 'status-dot offline';
+          wrap.style.color = '#f43f5e';
+          txt.textContent = 'GCC Offline';
+          wrap.title = 'No working GCC/MinGW compiler detected on the server.';
+        }
+      } catch (e) {
+        dot.className = 'status-dot offline';
+        wrap.style.color = '#f59e0b';
+        txt.textContent = 'Compiler Unknown';
+        wrap.title = 'Could not reach /api/health';
+      }
+    }
+
     // ── Initialize on Load ─────────────────────────────────────
     updateLineNumbers();
+    checkCompilerStatus();
     loadAllProblemsList();
     loadProblem(problemId);
 
