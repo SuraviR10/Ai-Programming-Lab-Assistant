@@ -19,6 +19,8 @@ class LoginRequest(BaseModel):
 @router.post("/login")
 def login(request: LoginRequest, db: Session = Depends(get_db)):
     user_id = request.user_id.strip()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="User ID is required.")
     
     # Query user from DB
     user = db.query(User).filter(User.user_id == user_id).first()
@@ -26,15 +28,17 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     if not user:
         # Auto-provision user for seamless lab access if not existing
         role = request.role if request.role in ["student", "faculty"] else "student"
-        full_name = "Cadet " + user_id if role == "student" else "Dr. " + user_id
+        full_name = ("Student " + user_id) if role == "student" else ("Dr. " + user_id)
         user = User(
             user_id=user_id,
             full_name=full_name,
             role=role,
-            current_xp=2840 if role == "student" else 0,
-            level=8 if role == "student" else 1,
-            rank="Code Architect" if role == "student" else "Faculty Officer",
-            streak_days=5
+            email=f"{user_id.lower()}@college.edu",
+            current_xp=0,
+            level=1,
+            rank="Novice Coder" if role == "student" else "Faculty Officer",
+            streak_days=1 if role == "student" else 0,
+            section="A"
         )
         db.add(user)
         db.commit()
@@ -45,7 +49,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
         "user_id": user.user_id,
         "full_name": user.full_name,
         "role": user.role,
-        "email": user.email,
+        "email": user.email or f"{user.user_id.lower()}@college.edu",
         "current_xp": user.current_xp,
         "level": user.level,
         "rank": user.rank,

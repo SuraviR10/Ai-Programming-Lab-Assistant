@@ -22,6 +22,7 @@ class RunRequest(BaseModel):
     problem_id: int | None = None
     input_data: str | None = None
     mode: str = "practice"
+    student_id: str | None = None
 
 
 class SubmitRequest(BaseModel):
@@ -75,12 +76,28 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
             input_data = problem.sample_input
 
     # 2. Compile and execute with GCC
+    if not request.code or not request.code.strip():
+        return {
+            "success": False,
+            "compiler_error": "No C code provided.",
+            "line": None,
+            "execution_time_ms": 0
+        }
+
     result = compile_and_run(request.code, input_data=input_data)
 
     if not result["success"]:
         # Compilation or execution failed — call Groq AI with complete code context
         compiler_error = result["compiler_error"]
         line_number = result.get("line")
+
+        if request.student_id:
+            db.add(LabActivity(
+                student_id=request.student_id,
+                action="compile_error",
+                details=f"Run failed on Problem #{request.problem_id or 'custom'} ({request.mode} mode, line {line_number})"
+            ))
+            db.commit()
 
         ai_feedback = analyze_compiler_error(
             student_code=request.code,
@@ -97,9 +114,25 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
             "execution_time_ms": result.get("execution_time_ms", 0)
         }
 
+    # Log successful run telemetry
+    if request.student_id:
+        db.add(LabActivity(
+            student_id=request.student_id,
+            action="run",
+            details=f"Executed Problem #{request.problem_id or 'custom'} ({request.mode} mode) in {result.get('execution_time_ms', 0)}ms"
+        ))
+        db.commit()
+
     # 3. Compilation succeeded
     # Check if there is a test case / expected output to compare against
-    if problem and problem.expected_output:
+    # (Skip expected-output mismatch check if user supplied custom stdin different from sample_input)
+    custom_input_used = bool(
+        request.input_data is not None
+        and problem
+        and problem.sample_input is not None
+        and _normalize_str(request.input_data) != _normalize_str(problem.sample_input)
+    )
+    if problem and problem.expected_output and not custom_input_used:
         expected = problem.expected_output
         actual = result["output"]
         is_match = (_normalize_str(actual) == _normalize_str(expected))

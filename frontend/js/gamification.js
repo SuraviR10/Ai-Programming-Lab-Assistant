@@ -15,9 +15,26 @@ const Gamification = (() => {
     { minLevel: 18, title: "Algorithm Master", badge: "👑", color: "#ffd166" }
   ];
 
-  // ── State Initialization from localStorage or MockData ──────
-  let currentXP = parseInt(localStorage.getItem('codeverse_xp')) || 2840;
-  let streakDays = parseInt(localStorage.getItem('codeverse_streak')) || 5;
+  // ── State Initialization from localStorage (synced with live backend) ──────
+  let currentXP = parseInt(localStorage.getItem('codeverse_xp'), 10);
+  if (isNaN(currentXP)) currentXP = 0;
+  let streakDays = parseInt(localStorage.getItem('codeverse_streak'), 10);
+  if (isNaN(streakDays)) streakDays = 0;
+
+  function syncFromProfile(profile) {
+    if (!profile) return;
+    currentXP = Number(profile.current_xp || 0);
+    streakDays = Number(profile.streak_days || 0);
+    localStorage.setItem('codeverse_xp', String(currentXP));
+    localStorage.setItem('codeverse_streak', String(streakDays));
+    if (profile.full_name) localStorage.setItem('codeverse_user_name', profile.full_name);
+    if (profile.level) localStorage.setItem('codeverse_level', String(profile.level));
+    if (profile.rank) localStorage.setItem('codeverse_rank', profile.rank);
+    const prog = getLevelProgress(currentXP);
+    if (profile.rank) prog.rank = { ...prog.rank, title: profile.rank };
+    if (profile.level) prog.currentLevel = profile.level;
+    updateHUDDisplays(prog, prog);
+  }
 
   // ── XP & Level Calculations ─────────────────────────────────
   // Level threshold formula: Level L requires 350 * L total XP
@@ -215,6 +232,15 @@ const Gamification = (() => {
   function init() {
     const progress = getLevelProgress(currentXP);
     updateHUDDisplays(progress, progress);
+
+    // Live sync with backend for student role
+    if (typeof API !== 'undefined' && API.getRole && API.getRole() === 'student') {
+      API.getStudentProgress().then(res => {
+        if (res && res.success && res.profile) {
+          syncFromProfile(res.profile);
+        }
+      }).catch(() => {});
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);
@@ -223,6 +249,7 @@ const Gamification = (() => {
     getCurrentXP: () => currentXP,
     getStreakDays: () => streakDays,
     getProgress: () => getLevelProgress(currentXP),
+    syncFromProfile,
     awardXP,
     triggerLevelUpModal,
     closeLevelUpModal,

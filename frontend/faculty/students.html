@@ -169,7 +169,10 @@
         <h1 style="font-size: var(--text-3xl); font-weight: 900;">Student Roster & Lab Progress</h1>
         <p style="font-size: var(--text-sm); color: var(--text-faint);">Inspect student submissions, compilation success rates, and anti-cheat telemetry.</p>
       </div>
-      <div>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="button" onclick="exportStudentsCSV()" class="btn" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 8px; color: #34d399; font-weight: 700; cursor: pointer;">
+          <span>⬇</span> Export CSV
+        </button>
         <a href="manual.html" class="btn" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 8px; color: #fff; font-weight: 600; text-decoration: none;">
           <span>📄</span> Problem Bank
         </a>
@@ -204,9 +207,9 @@
       
       <select id="filter-section" class="filter-select" onchange="applyFilters()">
         <option value="all">All Sections</option>
-        <option value="CSE-A">Section CSE-A</option>
-        <option value="CSE-B">Section CSE-B</option>
-        <option value="CSE-C">Section CSE-C</option>
+        <option value="A">Section A</option>
+        <option value="B">Section B</option>
+        <option value="C">Section C</option>
       </select>
 
       <select id="filter-status" class="filter-select" onchange="applyFilters()">
@@ -356,62 +359,52 @@
 
   <script>
     let allStudents = [];
-    let currentStudentDetails = {};
+    let currentSubmissionsCache = [];
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
 
     App.init({
       role: 'faculty',
       activeNav: 'students',
       onReady: async () => {
-        await loadStudents();
+        await loadStudents(true);
+        setInterval(() => loadStudents(false), 6000);
       }
     });
 
-    async function loadStudents() {
+    async function loadStudents(checkUrlParam = false) {
       try {
         const res = await API.getFacultyStudents();
-        if (res && res.success && res.students) {
+        if (res && res.success && Array.isArray(res.students)) {
           allStudents = res.students;
-        } else if (MockData && MockData.studentList) {
-          allStudents = MockData.studentList.map(s => ({
-            user_id: s.id,
-            full_name: s.name,
-            section: 'CSE-A',
-            email: `${s.id.toLowerCase()}@college.edu`,
-            current_xp: s.score * 250,
-            level: Math.max(1, Math.floor(s.score)),
-            rank: s.score >= 8 ? 'Master' : s.score >= 6 ? 'Scholar' : 'Rookie',
-            streak_days: Math.floor(s.score),
-            submissions_count: s.problems || 0,
-            average_score: s.score || 0,
-            tab_switches: 0
-          }));
+          // Populate dynamic section options preserving selection
+          const sel = document.getElementById('filter-section');
+          if (sel) {
+            const cur = sel.value;
+            const sections = [...new Set(allStudents.map(s => s.section).filter(Boolean))].sort();
+            sel.innerHTML = '<option value="all">All Sections</option>' + sections.map(sec => `<option value="${esc(sec)}">Section ${esc(sec)}</option>`).join('');
+            if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+          }
         }
       } catch (e) {
-        console.warn('Failed to load students from API, fallback to MockData', e);
-        if (MockData && MockData.studentList) {
-          allStudents = MockData.studentList.map(s => ({
-            user_id: s.id,
-            full_name: s.name,
-            section: 'CSE-A',
-            email: `${s.id.toLowerCase()}@college.edu`,
-            current_xp: s.score * 250,
-            level: Math.max(1, Math.floor(s.score)),
-            rank: s.score >= 8 ? 'Master' : s.score >= 6 ? 'Scholar' : 'Rookie',
-            streak_days: Math.floor(s.score),
-            submissions_count: s.problems || 0,
-            average_score: s.score || 0,
-            tab_switches: 0
-          }));
+        console.warn('Failed to load students from API', e);
+        if (checkUrlParam && typeof Toast !== 'undefined') {
+          Toast.error('Unable to load live student roster from backend.');
         }
+        return;
       }
 
       updateSummaryStats();
       applyFilters();
 
-      const urlParams = new URLSearchParams(window.location.search);
-      const studentParam = urlParams.get('student') || urlParams.get('id');
-      if (studentParam) {
-        inspectStudent(studentParam);
+      if (checkUrlParam) {
+        const urlParams = new URLSearchParams(window.location.search);
+        const studentParam = urlParams.get('student') || urlParams.get('id');
+        if (studentParam) {
+          inspectStudent(studentParam);
+        }
       }
     }
 
@@ -419,7 +412,7 @@
       const total = allStudents.length;
       const totalScore = allStudents.reduce((acc, s) => acc + (s.average_score || 0), 0);
       const avgScore = total > 0 ? (totalScore / total).toFixed(1) : '0.0';
-      const supportCount = allStudents.filter(s => s.average_score < 7.0).length;
+      const supportCount = allStudents.filter(s => s.submissions_count > 0 && (s.average_score || 0) < 7.0).length;
       const violationsCount = allStudents.reduce((acc, s) => acc + (s.tab_switches || 0), 0);
 
       document.getElementById('stat-total').textContent = total;
@@ -475,21 +468,21 @@
             <td>
               <div style="display: flex; align-items: center; gap: 10px;">
                 <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--gradient-primary); display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 12px;">
-                  ${(s.full_name || 'S').charAt(0)}
+                  ${esc((s.full_name || 'S').charAt(0))}
                 </div>
                 <div>
-                  <div style="font-weight: 700; color: #fff;">${s.full_name}</div>
-                  <div style="font-size: 11px; font-family: var(--font-mono); color: var(--text-ghost);">${s.user_id}</div>
+                  <div style="font-weight: 700; color: #fff;">${esc(s.full_name)}</div>
+                  <div style="font-size: 11px; font-family: var(--font-mono); color: var(--text-ghost);">${esc(s.user_id)}</div>
                 </div>
               </div>
             </td>
-            <td><span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary);">${s.section || 'CSE-A'}</span></td>
+            <td><span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary);">${esc(s.section || 'A')}</span></td>
             <td>
-              <div style="font-size: 12px; font-weight: 600; color: var(--neon-cyan);">Lvl ${s.level || 1} • ${s.rank || 'Rookie'}</div>
+              <div style="font-size: 12px; font-weight: 600; color: var(--neon-cyan);">Lvl ${s.level || 1} • ${esc(s.rank || 'Novice Coder')}</div>
               <div style="font-size: 11px; font-family: var(--font-mono); color: var(--xp-gold);">${s.current_xp || 0} XP</div>
             </td>
             <td>
-              <span style="font-family: var(--font-mono); font-weight: 700; color: #fff;">${s.submissions_count || 0}</span>
+              <span style="font-family: var(--font-mono); font-weight: 700; color: #fff;">${s.completed_count || 0} <span style="font-size:10px;color:var(--text-ghost);">(${s.submissions_count || 0} subs)</span></span>
             </td>
             <td>
               <span style="font-family: var(--font-mono); font-weight: 700; color: ${scoreColor}; font-size: 13px;">${s.average_score || 0} / 10</span>
@@ -504,13 +497,15 @@
               }
             </td>
             <td>
-              ${isAttention 
-                ? '<span class="attention-badge">ATTENTION</span>' 
-                : '<span style="font-size: 11px; font-family: var(--font-mono); color: var(--neon-emerald); font-weight: 700;">ON TRACK</span>'
+              ${s.submissions_count === 0
+                ? '<span style="font-size: 11px; font-family: var(--font-mono); color: var(--text-ghost);">NO SUBS</span>'
+                : (isAttention 
+                    ? '<span class="attention-badge">ATTENTION</span>' 
+                    : '<span style="font-size: 11px; font-family: var(--font-mono); color: var(--neon-emerald); font-weight: 700;">ON TRACK</span>')
               }
             </td>
             <td>
-              <button class="view-btn" onclick="inspectStudent('${s.user_id}')" style="cursor: pointer;">Inspect Profile →</button>
+              <button class="view-btn" onclick="inspectStudent('${esc(s.user_id)}')" style="cursor: pointer;">Inspect Profile →</button>
             </td>
           </tr>
         `;
@@ -546,24 +541,26 @@
           const acts = detailRes.student.recent_activity || [];
 
           // Render Submissions
+          currentSubmissionsCache = subs;
           if (subs.length === 0) {
             subTbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-ghost);">No lab submissions recorded yet.</td></tr>';
           } else {
             subTbody.innerHTML = '';
             subs.forEach((sub, idx) => {
-              const statusClass = sub.status === 'passed' ? 'var(--neon-emerald)' : 'var(--neon-crimson)';
+              const isPass = sub.status === 'passed' || sub.status === 'completed';
+              const statusClass = isPass ? 'var(--neon-emerald)' : 'var(--neon-crimson)';
               const timeStr = sub.timestamp ? new Date(sub.timestamp).toLocaleDateString() : 'Recent';
               const riskStr = sub.risk_score > 0 ? `${Math.round(sub.risk_score * 100)}% Risk` : '0% Clear';
 
               subTbody.innerHTML += `
                 <tr>
-                  <td><span style="color: var(--neon-cyan); font-weight: 700;">Problem #${sub.problem_id}</span></td>
-                  <td><span style="color: ${statusClass}; font-weight: 700; text-transform: uppercase;">${sub.status}</span></td>
+                  <td><span style="color: var(--neon-cyan); font-weight: 700;">#${sub.problem_id} ${esc(sub.problem_title || '')}</span></td>
+                  <td><span style="color: ${statusClass}; font-weight: 700; text-transform: uppercase;">${esc(sub.status)}</span></td>
                   <td><span style="font-family: var(--font-mono); font-weight: 700;">${sub.score} / 10</span></td>
                   <td><span style="font-family: var(--font-mono); color: ${sub.risk_score > 0.4 ? 'var(--neon-amber)' : 'var(--text-ghost)'};">${riskStr}</span></td>
                   <td style="font-family: var(--font-mono); color: var(--text-ghost);">${timeStr}</td>
                   <td>
-                    <button class="view-btn" style="padding: 4px 8px; font-size: 11px;" onclick="viewSubmittedCode('${student.user_id}', ${sub.problem_id}, \`${escape(sub.code || '')}\`)">Inspect Code</button>
+                    <button class="view-btn" style="padding: 4px 8px; font-size: 11px;" onclick="viewSubmittedCode('${esc(student.user_id)}', ${idx})">Inspect Code</button>
                   </td>
                 </tr>
               `;
@@ -576,7 +573,7 @@
           } else {
             actTbody.innerHTML = '';
             acts.forEach(act => {
-              const isTabSwitch = act.action === 'tab_switch';
+              const isTabSwitch = act.action === 'tab_switch' || act.action === 'exam_tab_switch';
               const timeStr = act.timestamp ? new Date(act.timestamp).toLocaleTimeString() : 'Recent';
 
               actTbody.innerHTML += `
@@ -585,11 +582,11 @@
                   <td>
                     ${isTabSwitch 
                       ? '<span style="color: #ef4444; font-weight: 800; font-size: 11px;">🚨 TAB SWITCH</span>'
-                      : `<span style="color: var(--neon-cyan); font-weight: 600; font-size: 11px;">${act.action.toUpperCase()}</span>`
+                      : `<span style="color: var(--neon-cyan); font-weight: 600; font-size: 11px;">${esc((act.action || '').toUpperCase())}</span>`
                     }
                   </td>
                   <td style="font-size: 12px; color: ${isTabSwitch ? '#fca5a5' : 'var(--text-secondary)'};">
-                    ${act.details || 'Event logged'}
+                    ${esc(act.details || 'Event logged')}
                   </td>
                 </tr>
               `;
@@ -602,21 +599,53 @@
       }
     }
 
-    function viewSubmittedCode(studentId, problemId, encodedCode) {
+    function viewSubmittedCode(studentId, subIdx) {
+      const sub = currentSubmissionsCache[subIdx];
       const codeBox = document.getElementById('modal-code-box');
       const title = document.getElementById('modal-code-title');
       const content = document.getElementById('modal-code-content');
 
-      const rawCode = unescape(encodedCode);
-      title.textContent = `Submitted C Code for Problem #${problemId} (Student: ${studentId})`;
-      content.textContent = rawCode || '// No code recorded for this submission';
+      title.textContent = `Submitted C Code for Problem #${sub ? sub.problem_id : '?'} (Student: ${studentId})`;
+      content.textContent = (sub && sub.code) || '// No code recorded for this submission';
       codeBox.style.display = 'block';
     }
 
     function closeStudentModal(e) {
-      if (e.target.id === 'student-modal') {
+      if (!e || e.target.id === 'student-modal') {
         document.getElementById('student-modal').classList.remove('active');
       }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeStudentModal();
+    });
+
+    function exportStudentsCSV() {
+      if (!allStudents.length) {
+        if (typeof Toast !== 'undefined') Toast.warning('No students to export.');
+        return;
+      }
+      const headers = ['User ID', 'Full Name', 'Email', 'Section', 'Level', 'Rank', 'XP', 'Completed Problems', 'Total Submissions', 'Success Rate (%)', 'Average Score (/10)', 'Tab Switches'];
+      const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [headers.map(escCsv).join(',')];
+      allStudents.forEach(s => {
+        lines.push([
+          s.user_id, s.full_name, s.email || '', s.section || 'A',
+          s.level || 1, s.rank || '', s.current_xp || 0,
+          s.completed_count || 0, s.submissions_count || 0,
+          s.success_rate ?? 0, s.average_score ?? 0, s.tab_switches || 0
+        ].map(escCsv).join(','));
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `smartlab_student_roster_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (typeof Toast !== 'undefined') Toast.success(`Exported ${allStudents.length} students to CSV.`);
     }
   </script>
 </body>

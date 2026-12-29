@@ -148,6 +148,7 @@
     </div>
 
     <div style="display: flex; align-items: center; gap: 14px;">
+      <span id="writeup-timer" style="font-family: var(--font-mono); font-size: 15px; font-weight: 800; color: #fbbf24; background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.3); padding: 4px 12px; border-radius: 6px;">⏱ --:--</span>
       <span id="autosave-indicator" style="font-size: 11px; font-family: var(--font-mono); color: #10b981;">● Autosaved</span>
       <button class="btn" data-fullscreen-btn style="padding: 6px 14px; background: rgba(0, 242, 254, 0.1); border: 1px solid rgba(0, 242, 254, 0.4); color: var(--neon-cyan); border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;">
         ⛶ Focus Fullscreen
@@ -155,7 +156,7 @@
       <button class="btn" onclick="FocusFullscreen.exitAndReturnHome()" style="padding: 6px 14px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;">
         ✕ Exit to Home
       </button>
-      <button class="btn btn-primary" onclick="submitWriteupFinal()" style="padding: 8px 22px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 6px; color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);">
+      <button class="btn btn-primary" id="btn-submit-writeup" onclick="submitWriteupFinal()" style="padding: 8px 22px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 6px; color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);">
         Submit Laboratory Write-Up
       </button>
     </div>
@@ -230,10 +231,16 @@
     </main>
   </div>
 
+  <!-- Write-Up Evaluation Result Modal -->
+  <div id="writeup-result-modal" style="display: none; position: fixed; inset: 0; background: rgba(5, 8, 22, 0.92); backdrop-filter: blur(12px); z-index: 9999; align-items: center; justify-content: center; padding: 24px;">
+    <div id="writeup-result-body" style="background: #0d152e; border: 2px solid #6366f1; border-radius: 16px; padding: 28px; max-width: 560px; width: 100%; box-shadow: 0 0 50px rgba(99,102,241,0.4);"></div>
+  </div>
+
   <!-- Scripts -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
   <script src="../js/api.js"></script>
+  <script src="../js/toast.js"></script>
   <script src="../js/security.js"></script>
   <script src="../js/fullscreen.js"></script>
 
@@ -247,6 +254,9 @@
     let codeMap = {};
     let analysisMap = {}; // { problem_id: { algo: '', time: '', space: '', edge: '' } }
     let cmEditor = null;
+    let remainingSeconds = 1800;
+    let timerInterval = null;
+    let isReadOnly = false;
 
     // Initialize CodeMirror
     cmEditor = CodeMirror.fromTextArea(document.getElementById('writeup-textarea'), {
@@ -284,21 +294,72 @@
       });
     });
 
+    function escapeHtml(str) {
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function updateWriteupTimerDisplay() {
+      const mins = Math.floor(Math.max(0, remainingSeconds) / 60);
+      const secs = Math.max(0, remainingSeconds) % 60;
+      const el = document.getElementById('writeup-timer');
+      if (el) {
+        el.textContent = `⏱ ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        if (remainingSeconds < 300) {
+          el.style.color = '#ef4444';
+          el.style.borderColor = '#ef4444';
+        }
+      }
+    }
+
+    function startWriteupTimer() {
+      updateWriteupTimerDisplay();
+      timerInterval = setInterval(() => {
+        remainingSeconds--;
+        updateWriteupTimerDisplay();
+        if (remainingSeconds <= 0) {
+          clearInterval(timerInterval);
+          submitWriteupFinal(true);
+        }
+      }, 1000);
+    }
+
     async function initWriteup() {
       try {
         const res = await API.startWriteup(writeupId);
         if (res.success && res.writeup) {
           writeupData = res.writeup;
+          remainingSeconds = res.writeup.remaining_seconds ?? (res.writeup.duration_minutes * 60);
+          if (res.writeup.analysis_map && typeof res.writeup.analysis_map === 'object') {
+            analysisMap = res.writeup.analysis_map;
+          }
           document.getElementById('writeup-title-badge').textContent = res.writeup.title;
           renderTabs(res.writeup.problems);
           selectProblem(0);
 
-          setInterval(autoSaveDraft, 30000);
+          if (res.writeup.status === 'submitted' || res.writeup.status === 'expired') {
+            isReadOnly = true;
+            if (cmEditor) cmEditor.setOption('readOnly', true);
+            ['input-algo', 'input-time-comp', 'input-space-comp', 'input-edge-cases'].forEach(id => {
+              const el = document.getElementById(id);
+              if (el) el.readOnly = true;
+            });
+            document.getElementById('writeup-timer').textContent = res.writeup.status === 'submitted' ? `SCORE ${res.writeup.score}/10` : 'EXPIRED';
+            document.getElementById('autosave-indicator').textContent = '● Read-Only Review';
+            const btn = document.getElementById('btn-submit-writeup');
+            if (btn) {
+              btn.textContent = 'Back to Exams & Write-Ups';
+              btn.onclick = () => { window.location.href = 'exams.html'; };
+            }
+            return;
+          }
+
+          startWriteupTimer();
+          setInterval(autoSaveDraft, 20000);
         } else {
-          alert('Failed to load write-up: ' + (res.detail || 'Error'));
+          if (typeof Toast !== 'undefined') Toast.error('Failed to load write-up: ' + (res.detail || 'Error'));
         }
       } catch (err) {
-        alert('Write-up load error: ' + err.message);
+        if (typeof Toast !== 'undefined') Toast.error('Write-up load error: ' + err.message);
       }
     }
 
@@ -355,13 +416,27 @@
       try {
         const res = await API.runCode(code, p.id, p.sample_input || null, 'writeup');
         if (res.success) {
-          statusEl.textContent = 'SUCCESSFUL EXECUTION';
-          statusEl.style.color = '#10b981';
-          termBox.textContent = res.output || '[No output produced]';
+          statusEl.textContent = res.test_passed === false ? 'OUTPUT MISMATCH' : 'SUCCESSFUL EXECUTION';
+          statusEl.style.color = res.test_passed === false ? '#fbbf24' : '#10b981';
+          let outText = res.output || '[No output produced]';
+          if (res.ai_feedback && !res.ai_feedback.ai_disabled) {
+            outText += `\n\n💡 AI Hint: ${res.ai_feedback.explanation || ''}`;
+            if (Array.isArray(res.ai_feedback.how_to_fix) && res.ai_feedback.how_to_fix.length) {
+              outText += '\n' + res.ai_feedback.how_to_fix.map((s, i) => `  ${i+1}. ${s}`).join('\n');
+            }
+          }
+          termBox.textContent = outText;
         } else {
           statusEl.textContent = 'COMPILATION ERROR';
           statusEl.style.color = '#ef4444';
-          termBox.textContent = res.compiler_error || 'Compilation failed.';
+          let errText = res.compiler_error || 'Compilation failed.';
+          if (res.ai_feedback && !res.ai_feedback.ai_disabled) {
+            errText += `\n\n💡 AI Guidance (Line ${res.ai_feedback.actual_error_line || '?'}): ${res.ai_feedback.explanation || ''}`;
+            if (Array.isArray(res.ai_feedback.how_to_fix) && res.ai_feedback.how_to_fix.length) {
+              errText += '\n' + res.ai_feedback.how_to_fix.map((s, i) => `  ${i+1}. ${s}`).join('\n');
+            }
+          }
+          termBox.textContent = errText;
         }
       } catch (err) {
         statusEl.textContent = 'EXECUTION ERROR';
@@ -370,27 +445,60 @@
     }
 
     async function autoSaveDraft() {
-      if (!writeupData) return;
+      if (!writeupData || isReadOnly) return;
       const indicator = document.getElementById('autosave-indicator');
       try {
-        await API.autosaveWriteup(writeupId, codeMap);
+        await API.autosaveWriteup(writeupId, codeMap, analysisMap);
         indicator.textContent = '● Draft Saved ' + new Date().toLocaleTimeString();
       } catch (e) {}
     }
 
-    async function submitWriteupFinal() {
-      if (!confirm("Are you ready to submit your Weekly Laboratory Write-Up?")) return;
+    async function submitWriteupFinal(autoExpired = false) {
+      if (isReadOnly) {
+        window.location.href = 'exams.html';
+        return;
+      }
+      if (!autoExpired && !confirm("Are you ready to submit your Weekly Laboratory Write-Up?")) return;
+      if (writeupData && writeupData.problems && writeupData.problems[activeIdx]) {
+        const pId = writeupData.problems[activeIdx].id;
+        codeMap[pId] = cmEditor.getValue();
+      }
+      clearInterval(timerInterval);
+      const btn = document.getElementById('btn-submit-writeup');
+      if (btn) { btn.disabled = true; btn.textContent = 'Grading...'; }
 
       try {
-        const res = await API.submitWriteup(writeupId, codeMap);
+        const res = await API.submitWriteup(writeupId, codeMap, analysisMap);
         if (res.success) {
-          alert('✓ Laboratory Write-Up submitted successfully!');
-          window.location.href = 'exams.html';
+          isReadOnly = true;
+          const modal = document.getElementById('writeup-result-modal');
+          const body = document.getElementById('writeup-result-body');
+          const rows = (res.breakdown || []).map((b, i) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;background:rgba(5,8,22,0.7);border:1px solid rgba(255,255,255,0.08);margin-bottom:8px;">
+              <div>
+                <div style="color:#fff;font-weight:700;font-size:13px;">Problem ${i+1}: ${escapeHtml(b.title)}</div>
+                <div style="color:var(--text-ghost);font-size:11px;font-family:var(--font-mono);">${b.passed_cases} / ${b.total_cases} test cases · ${escapeHtml(b.status)}</div>
+              </div>
+              <div style="font-family:var(--font-mono);font-weight:800;color:#10b981;">${b.score} / ${b.max_score}</div>
+            </div>
+          `).join('');
+          body.innerHTML = `
+            <div style="text-align:center;margin-bottom:18px;">
+              <div style="font-size:40px;margin-bottom:6px;">${autoExpired ? '⌛' : '📝'}</div>
+              <h2 style="color:#fff;font-family:var(--font-display);margin-bottom:4px;">${autoExpired ? 'Time Expired — Auto-Submitted' : 'Write-Up Evaluated!'}</h2>
+              <div style="font-size:26px;font-weight:900;color:#10b981;font-family:var(--font-mono);">${res.score} / 10.0 (${res.percentage ?? 0}%)</div>
+            </div>
+            <div style="margin-bottom:18px;">${rows}</div>
+            <button onclick="window.location.href='exams.html'" style="width:100%;padding:12px;background:linear-gradient(135deg,#6366f1,#4f46e5);border:none;border-radius:8px;color:#fff;font-weight:800;cursor:pointer;">Return to Exams & Write-Ups</button>
+          `;
+          modal.style.display = 'flex';
         } else {
-          alert('Submission error: ' + (res.detail || 'Failed'));
+          if (typeof Toast !== 'undefined') Toast.error('Submission error: ' + (res.detail || 'Failed'));
+          if (btn) { btn.disabled = false; btn.textContent = 'Submit Laboratory Write-Up'; }
         }
       } catch (err) {
-        alert('Submission failed: ' + err.message);
+        if (typeof Toast !== 'undefined') Toast.error('Submission failed: ' + err.message);
+        if (btn) { btn.disabled = false; btn.textContent = 'Submit Laboratory Write-Up'; }
       }
     }
 

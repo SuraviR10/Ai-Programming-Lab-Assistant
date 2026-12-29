@@ -25,7 +25,7 @@ try:
 except ImportError:
     OCR_AVAILABLE = False
 
-from services.groq_service import _client, GROQ_MODELS
+from services.groq_service import get_groq_client, GROQ_MODELS, _is_connection_error
 
 logger = logging.getLogger(__name__)
 
@@ -528,12 +528,13 @@ def extract_programs_from_manual_text(pdf_text: str, is_ocr: bool = False) -> Li
         return []
 
     # 1. Attempt Groq LLM Multi-Program Detection with extended context (up to 28,000 characters)
-    if _client:
+    client = get_groq_client()
+    if client:
         sample_text = pdf_text[:28000]
         prompt = _EXTRACTION_PROMPT.format(manual_text=sample_text)
         for model_name in GROQ_MODELS:
             try:
-                response = _client.chat.completions.create(
+                response = client.chat.completions.create(
                     model=model_name,
                     messages=[{"role": "user", "content": prompt}],
                     temperature=0.15,
@@ -556,6 +557,8 @@ def extract_programs_from_manual_text(pdf_text: str, is_ocr: bool = False) -> Li
                     return validated_list
             except Exception as e:
                 logger.warning(f"Groq manual extraction failed on model {model_name}: {e}")
+                if _is_connection_error(e):
+                    break
                 continue
 
     # 2. Fallback Heuristic Extraction

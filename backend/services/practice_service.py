@@ -8,13 +8,8 @@ import os
 import json
 import re
 import random
-from groq import Groq
-from dotenv import load_dotenv
 from database import SessionLocal, Problem, TestCase, User, ManualProgram
-from services.groq_service import _client, GROQ_MODELS
-
-
-load_dotenv()
+from services.groq_service import get_groq_client, GROQ_MODELS, _is_connection_error
 
 _CHALLENGE_PROMPT = """You are an AI Computer Science Professor designing an adaptive C Programming Practice Challenge for a student.
 
@@ -55,7 +50,8 @@ PRACTICE_TEMPLATES = {
             "description": "Write a C program that reads N numbers into an array and prints their sum and integer average in the format: Sum = X, Avg = Y",
             "difficulty": "medium",
             "concepts": ["Arrays", "Loops", "Arithmetic"],
-            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1) {\n        int arr[100], sum = 0;\n        for (int i = 0; i < n; i++) {\n            scanf("%d", &arr[i]);\n            sum += arr[i];\n        }\n        printf("Sum = %d, Avg = %d\\n", sum, sum / n);\n    }\n    return 0;\n}\n',
+            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    // Read N and N array elements, then print: Sum = X, Avg = Y\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1 && n > 0) {\n        int arr[100], sum = 0;\n        for (int i = 0; i < n; i++) {\n            scanf("%d", &arr[i]);\n            sum += arr[i];\n        }\n        printf("Sum = %d, Avg = %d\\n", sum, sum / n);\n    }\n    return 0;\n}\n',
             "sample_input": "4\n10 20 30 40",
             "sample_output": "Sum = 100, Avg = 25",
             "expected_output": "Sum = 100, Avg = 25",
@@ -76,7 +72,8 @@ PRACTICE_TEMPLATES = {
             "description": "Write a C program that reads N elements of an array and finds the maximum element in the format: Max = X",
             "difficulty": "medium",
             "concepts": ["Arrays", "Loops", "Comparison"],
-            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1 && n > 0) {\n        int arr[100];\n        for (int i = 0; i < n; i++) scanf("%d", &arr[i]);\n        int max = arr[0];\n        for (int i = 1; i < n; i++) {\n            if (arr[i] > max) max = arr[i];\n        }\n        printf("Max = %d\\n", max);\n    }\n    return 0;\n}\n',
+            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    // Read N and N integers, then print: Max = X\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1 && n > 0) {\n        int arr[100];\n        for (int i = 0; i < n; i++) scanf("%d", &arr[i]);\n        int max = arr[0];\n        for (int i = 1; i < n; i++) {\n            if (arr[i] > max) max = arr[i];\n        }\n        printf("Max = %d\\n", max);\n    }\n    return 0;\n}\n',
             "sample_input": "5\n12 45 7 89 23",
             "sample_output": "Max = 89",
             "expected_output": "Max = 89",
@@ -99,7 +96,8 @@ PRACTICE_TEMPLATES = {
             "description": "Write a C program that reads an integer N and counts its total digits in the format: Count = X",
             "difficulty": "easy",
             "concepts": ["Loops", "while loop", "Arithmetic"],
-            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1) {\n        int count = 0, temp = n;\n        if (temp == 0) count = 1;\n        while (temp != 0) {\n            count++;\n            temp /= 10;\n        }\n        printf("Count = %d\\n", count);\n    }\n    return 0;\n}\n',
+            "starter_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    // Read integer N and print: Count = X\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n\nint main() {\n    int n;\n    if (scanf("%d", &n) == 1) {\n        int count = 0, temp = n;\n        if (temp == 0) count = 1;\n        while (temp != 0) {\n            count++;\n            temp /= 10;\n        }\n        printf("Count = %d\\n", count);\n    }\n    return 0;\n}\n',
             "sample_input": "98765",
             "sample_output": "Count = 5",
             "expected_output": "Count = 5",
@@ -114,6 +112,80 @@ PRACTICE_TEMPLATES = {
                 {"input": "98765", "expected": "Count = 5", "is_hidden": False},
                 {"input": "0", "expected": "Count = 1", "is_hidden": True},
                 {"input": "123", "expected": "Count = 3", "is_hidden": True}
+            ]
+        }
+    ],
+    "Conditionals": [
+        {
+            "title": "Leap Year Checker",
+            "description": "Write a C program that reads a year Y and prints \"Leap Year\" if it is a leap year, or \"Not Leap Year\" otherwise.",
+            "difficulty": "easy",
+            "concepts": ["Conditionals", "if-else", "modulus"],
+            "starter_code": '#include <stdio.h>\n\nint main() {\n    int year;\n    // Read year and print Leap Year or Not Leap Year\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n\nint main() {\n    int year;\n    if (scanf("%d", &year) == 1) {\n        if ((year % 400 == 0) || (year % 4 == 0 && year % 100 != 0)) printf("Leap Year\\n");\n        else printf("Not Leap Year\\n");\n    }\n    return 0;\n}\n',
+            "sample_input": "2024",
+            "sample_output": "Leap Year",
+            "expected_output": "Leap Year",
+            "xp_reward": 120,
+            "hints": ["Divisible by 400 OR (divisible by 4 and not 100)"],
+            "progressive_hints": [
+                {"tier": 1, "title": "Basic Rule", "text": "Most years divisible by 4 are leap years."},
+                {"tier": 2, "title": "Century Exception", "text": "Years divisible by 100 are not leap years unless divisible by 400."},
+                {"tier": 3, "title": "Condition", "text": "(year % 400 == 0) || (year % 4 == 0 && year % 100 != 0)"}
+            ],
+            "test_cases": [
+                {"input": "2024", "expected": "Leap Year", "is_hidden": False},
+                {"input": "1900", "expected": "Not Leap Year", "is_hidden": True},
+                {"input": "2000", "expected": "Leap Year", "is_hidden": True}
+            ]
+        }
+    ],
+    "Strings": [
+        {
+            "title": "Count Vowels in String",
+            "description": "Write a C program that reads a single word string and counts vowels (a, e, i, o, u, case-insensitive). Format: Vowels = X",
+            "difficulty": "medium",
+            "concepts": ["Strings", "Loops", "Conditionals"],
+            "starter_code": '#include <stdio.h>\n#include <string.h>\n\nint main() {\n    char s[100];\n    // Read string and print: Vowels = X\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n#include <ctype.h>\n\nint main() {\n    char s[100];\n    if (scanf("%99s", s) == 1) {\n        int count = 0;\n        for (int i = 0; s[i] != \'\\0\'; i++) {\n            char c = tolower((unsigned char)s[i]);\n            if (c==\'a\'||c==\'e\'||c==\'i\'||c==\'o\'||c==\'u\') count++;\n        }\n        printf("Vowels = %d\\n", count);\n    }\n    return 0;\n}\n',
+            "sample_input": "Hello",
+            "sample_output": "Vowels = 2",
+            "expected_output": "Vowels = 2",
+            "xp_reward": 140,
+            "hints": ["Loop until null terminator '\\0'", "Check both lowercase and uppercase vowels"],
+            "progressive_hints": [
+                {"tier": 1, "title": "Looping a String", "text": "Iterate while s[i] != '\\0'."},
+                {"tier": 2, "title": "Case Handling", "text": "Convert character to lowercase with tolower() or check both cases."},
+                {"tier": 3, "title": "Counting", "text": "Increment counter for a, e, i, o, u."}
+            ],
+            "test_cases": [
+                {"input": "Hello", "expected": "Vowels = 2", "is_hidden": False},
+                {"input": "AEIOU", "expected": "Vowels = 5", "is_hidden": True},
+                {"input": "rhythm", "expected": "Vowels = 0", "is_hidden": True}
+            ]
+        }
+    ],
+    "Pointers": [
+        {
+            "title": "Sum Using Pointers",
+            "description": "Write a C program that reads two integers and computes their sum using pointers. Format: Sum = X",
+            "difficulty": "medium",
+            "concepts": ["Pointers", "Variables & I/O", "Arithmetic"],
+            "starter_code": '#include <stdio.h>\n\nint main() {\n    int a, b;\n    // Use pointers int *p = &a, *q = &b and print: Sum = X\n    return 0;\n}\n',
+            "reference_code": '#include <stdio.h>\n\nint main() {\n    int a, b;\n    int *p = &a, *q = &b;\n    if (scanf("%d %d", p, q) == 2) {\n        printf("Sum = %d\\n", *p + *q);\n    }\n    return 0;\n}\n',
+            "sample_input": "12 18",
+            "sample_output": "Sum = 30",
+            "expected_output": "Sum = 30",
+            "xp_reward": 150,
+            "hints": ["Assign addresses with &", "Dereference with * to read values"],
+            "progressive_hints": [
+                {"tier": 1, "title": "Declare Pointers", "text": "int *p = &a; int *q = &b;"},
+                {"tier": 2, "title": "Input via Pointers", "text": "Pass p and q directly to scanf()."},
+                {"tier": 3, "title": "Dereference", "text": "Compute *p + *q."}
+            ],
+            "test_cases": [
+                {"input": "12 18", "expected": "Sum = 30", "is_hidden": False},
+                {"input": "-5 20", "expected": "Sum = 15", "is_hidden": True}
             ]
         }
     ]
@@ -144,7 +216,8 @@ def generate_challenge_problem(concept: str = "Arrays", student_id: str = "STU20
         problem_data = None
 
         # 1. Attempt Groq Generation if available
-        if _client:
+        client = get_groq_client()
+        if client:
             prompt = _CHALLENGE_PROMPT.format(
                 concept=concept_context,
                 difficulty=difficulty,
@@ -153,7 +226,7 @@ def generate_challenge_problem(concept: str = "Arrays", student_id: str = "STU20
 
             for model_name in GROQ_MODELS:
                 try:
-                    response = _client.chat.completions.create(
+                    response = client.chat.completions.create(
                         model=model_name,
                         messages=[{"role": "user", "content": prompt}],
                         temperature=0.7,
@@ -167,12 +240,24 @@ def generate_challenge_problem(concept: str = "Arrays", student_id: str = "STU20
                     if parsed.get("title") and parsed.get("starter_code"):
                         problem_data = parsed
                         break
-                except Exception:
+                except Exception as exc:
+                    if _is_connection_error(exc):
+                        break
                     continue
 
         # 2. Fallback Template if Groq unavailable or parsing failed
         if not problem_data:
-            templates = PRACTICE_TEMPLATES.get(concept, PRACTICE_TEMPLATES["Arrays"])
+            c_lower = (concept or "").lower()
+            matched_key = "Arrays"
+            if any(w in c_lower for w in ["loop", "for", "while", "iterat", "prime", "factorial", "fibonacci"]):
+                matched_key = "Loops"
+            elif any(w in c_lower for w in ["if", "else", "condit", "switch", "branch"]):
+                matched_key = "Conditionals"
+            elif any(w in c_lower for w in ["string", "char", "palindrome"]):
+                matched_key = "Strings"
+            elif any(w in c_lower for w in ["pointer", "memory", "struct"]):
+                matched_key = "Pointers"
+            templates = PRACTICE_TEMPLATES.get(concept) or PRACTICE_TEMPLATES.get(matched_key, PRACTICE_TEMPLATES["Arrays"])
             problem_data = random.choice(templates)
 
         # 3. Save Challenge Problem to DB
@@ -182,6 +267,7 @@ def generate_challenge_problem(concept: str = "Arrays", student_id: str = "STU20
             difficulty=problem_data.get('difficulty', difficulty),
             concepts=json.dumps(problem_data.get('concepts', [concept])),
             starter_code=problem_data['starter_code'],
+            reference_code=problem_data.get('reference_code'),
             expected_output=problem_data['expected_output'],
             sample_input=problem_data.get('sample_input'),
             sample_output=problem_data.get('sample_output'),

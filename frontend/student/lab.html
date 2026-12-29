@@ -433,11 +433,12 @@
       <div class="lab-title-hud" id="lab-title">
         <span>C Programming Lab</span>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px; margin-left: 12px;">
-        <span style="font-size: 11px; font-family: var(--font-mono); color: var(--text-ghost);">SWITCH PROBLEM:</span>
-        <select id="problem-selector" onchange="switchLabProblem(this.value)" style="background: rgba(13, 21, 46, 0.95); border: 1px solid var(--border-cyan); border-radius: 6px; color: #38bdf8; padding: 4px 10px; font-size: 12px; font-family: var(--font-mono); outline: none; cursor: pointer; max-width: 260px;">
+      <div style="display: flex; align-items: center; gap: 6px; margin-left: 10px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-prev-prob" onclick="navigateProblemOffset(-1)" title="Previous Problem" style="padding: 4px 8px; font-size: 11px;">←</button>
+        <select id="problem-selector" onchange="switchLabProblem(this.value)" style="background: rgba(13, 21, 46, 0.95); border: 1px solid var(--border-cyan); border-radius: 6px; color: #38bdf8; padding: 4px 10px; font-size: 12px; font-family: var(--font-mono); outline: none; cursor: pointer; max-width: 240px;">
           <option value="1">Loading problems...</option>
         </select>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-next-prob" onclick="navigateProblemOffset(1)" title="Next Problem" style="padding: 4px 8px; font-size: 11px;">→</button>
       </div>
     </div>
 
@@ -467,6 +468,11 @@
         <div class="problem-concepts" id="prob-concepts">
           <span class="concept-tag" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; padding: 4px 10px; border-radius: 6px; font-size: 12px;">C Basics</span>
         </div>
+      </div>
+
+      <div style="margin-bottom: 20px; display: none;" id="problem-io-specs">
+        <div class="label" style="margin-bottom: 8px;">FORMAT & CONSTRAINTS</div>
+        <div id="prob-io-text" style="font-size: 12px; color: var(--text-secondary); line-height: 1.6; background: #02050e; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 12px;"></div>
       </div>
 
       <div style="margin-bottom: 20px; display: none;" id="sample-input-section">
@@ -501,18 +507,23 @@
         <div style="display: flex; align-items: center; gap: 10px;">
           <div style="width: 8px; height: 8px; border-radius: 50%; background: #38bdf8;"></div>
           <span style="font-family: var(--font-mono); font-size: 13px; color: #fff; font-weight: 700; letter-spacing: 0.05em;">main.c</span>
+          <span id="cursor-pos-badge" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-faint);">Ln 1, Col 1</span>
+          <span id="draft-saved-badge" style="font-family: var(--font-mono); font-size: 10px; color: #34d399; opacity: 0; transition: opacity 0.25s;">● Draft saved</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <div style="display: flex; align-items: center; gap: 6px; font-size: 11px; font-family: var(--font-mono); color: var(--text-faint);">
             <span class="status-dot online" id="run-dot"></span>
             <span id="run-status">READY</span>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btn-toggle-stdin" onclick="toggleStdin()" style="padding: 5px 12px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">⌨ Custom Input</button>
-          <button class="btn btn-secondary btn-sm" id="btn-clear" style="padding: 5px 12px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">RESET</button>
-          <button class="btn btn-secondary btn-sm" data-fullscreen-btn style="padding: 5px 12px; background: rgba(0, 242, 254, 0.12); border: 1px solid rgba(0, 242, 254, 0.4); color: var(--neon-cyan); border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;">⛶ Focus Fullscreen</button>
-          <button class="btn btn-secondary btn-sm" onclick="FocusFullscreen.exitAndReturnHome()" style="padding: 5px 12px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;">✕ Exit to Home</button>
-          <button class="btn-run" id="btn-run" style="padding: 7px 20px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 6px; color: #fff; font-weight: 700; cursor: pointer; box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);">
-            ▶ Run Code
+          <button type="button" class="btn btn-secondary btn-sm" onclick="changeEditorFontSize(-1)" title="Decrease Font Size" style="padding: 4px 8px; background: rgba(255,255,255,0.06); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">A−</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="changeEditorFontSize(1)" title="Increase Font Size" style="padding: 4px 8px; background: rgba(255,255,255,0.06); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">A+</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="downloadCurrentCode()" title="Download C source file" style="padding: 4px 10px; background: rgba(255,255,255,0.06); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">⬇ .c</button>
+          <button class="btn btn-secondary btn-sm" id="btn-toggle-stdin" onclick="toggleStdin()" style="padding: 5px 10px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">⌨ Custom Input</button>
+          <button class="btn btn-secondary btn-sm" id="btn-clear" style="padding: 5px 10px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); color: #fff; border-radius: 4px; font-size: 11px; cursor: pointer;">RESET</button>
+          <button class="btn btn-secondary btn-sm" data-fullscreen-btn style="padding: 5px 10px; background: rgba(0, 242, 254, 0.12); border: 1px solid rgba(0, 242, 254, 0.4); color: var(--neon-cyan); border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;">⛶ Fullscreen</button>
+          <button class="btn btn-secondary btn-sm" onclick="FocusFullscreen.exitAndReturnHome()" style="padding: 5px 10px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;">✕ Exit</button>
+          <button class="btn-run" id="btn-run" title="Run Code (Ctrl + Enter)" style="padding: 7px 16px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 6px; color: #fff; font-weight: 700; cursor: pointer; box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);">
+            ▶ Run <span class="kbd-hint">Ctrl+↵</span>
           </button>
         </div>
       </div>
@@ -686,8 +697,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
 
-  <!-- JavaScript API, Security, Fullscreen & Logic -->
+  <!-- JavaScript API, Security, Toast, Fullscreen & Logic -->
   <script src="../js/api.js"></script>
+  <script src="../js/toast.js"></script>
   <script src="../js/fullscreen.js"></script>
   <script src="../js/security.js"></script>
 
@@ -700,8 +712,69 @@
     let currentProblem = null;
     let userHasTyped = false;
     let cmEditor = null;
+    let editorFontSize = parseInt(localStorage.getItem('smartlab_editor_font'), 10) || 14;
+    let draftSaveTimer = null;
+
+    function getDraftKey(pId) {
+      return `smartlab_draft_${API.getStudentId()}_${pId}`;
+    }
+
+    function saveDraftLocally() {
+      const pId = currentProblem ? currentProblem.id : problemId;
+      if (!pId || !userHasTyped) return;
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = setTimeout(() => {
+        try {
+          localStorage.setItem(getDraftKey(pId), getCodeValue());
+          const b = document.getElementById('draft-saved-badge');
+          if (b) {
+            b.style.opacity = '1';
+            setTimeout(() => { b.style.opacity = '0'; }, 1800);
+          }
+        } catch (e) {}
+      }, 450);
+    }
+
+    function changeEditorFontSize(delta) {
+      editorFontSize = Math.min(22, Math.max(11, editorFontSize + delta));
+      localStorage.setItem('smartlab_editor_font', String(editorFontSize));
+      const cmEl = document.querySelector('.CodeMirror');
+      if (cmEl) cmEl.style.setProperty('font-size', editorFontSize + 'px', 'important');
+      if (textarea) textarea.style.fontSize = editorFontSize + 'px';
+      if (cmEditor) cmEditor.refresh();
+    }
+
+    function downloadCurrentCode() {
+      const code = getCodeValue();
+      const title = (currentProblem && currentProblem.title ? currentProblem.title : 'solution')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'main';
+      const blob = new Blob([code], { type: 'text/x-csrc' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${title}.c`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (typeof Toast !== 'undefined') Toast.success(`Downloaded ${title}.c`);
+    }
+
+    function navigateProblemOffset(offset) {
+      if (!allProblemsList.length) return;
+      const curId = currentProblem ? currentProblem.id : problemId;
+      const idx = allProblemsList.findIndex(p => p.id === curId);
+      const nextIdx = (idx + offset + allProblemsList.length) % allProblemsList.length;
+      if (allProblemsList[nextIdx]) {
+        switchLabProblem(allProblemsList[nextIdx].id);
+      }
+    }
+
     let tabSwitchViolations = 0;
     let isViolationModalOpen = false;
+    let pageReadyForProctoring = false;
+    let ignoreNextBlur = false;
+    setTimeout(() => { pageReadyForProctoring = true; }, 2000);
 
     const textarea = document.getElementById('code-textarea');
     const gutter = document.getElementById('line-numbers');
@@ -709,7 +782,9 @@
 
     // ── Anti-Cheat Tab Switch Detection ────────────────────────
     function handleTabSwitchViolation(reason = 'Tab switch detected') {
-      if (isViolationModalOpen) return;
+      if (!pageReadyForProctoring || ignoreNextBlur || isViolationModalOpen) return;
+      // Ignore focus shift to child controls inside the same window
+      if (reason === 'Window lost focus' && document.hasFocus()) return;
       tabSwitchViolations++;
       isViolationModalOpen = true;
 
@@ -731,7 +806,16 @@
       focusEditor();
     }
 
-    window.addEventListener('blur', () => handleTabSwitchViolation('Window lost focus'));
+    const probSel = document.getElementById('problem-selector');
+    if (probSel) {
+      probSel.addEventListener('mousedown', () => { ignoreNextBlur = true; setTimeout(() => { ignoreNextBlur = false; }, 1200); });
+    }
+
+    window.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (!document.hasFocus()) handleTabSwitchViolation('Window lost focus');
+      }, 150);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) handleTabSwitchViolation('Tab switched or browser minimized');
     });
@@ -761,10 +845,20 @@
 
         cmEditor.on('change', () => {
           userHasTyped = true;
+          saveDraftLocally();
           if (typeof FocusFullscreen !== 'undefined' && !FocusFullscreen.isFullscreen()) {
             FocusFullscreen.enterFullscreen();
           }
         });
+
+        cmEditor.on('cursorActivity', (cm) => {
+          const cur = cm.getCursor();
+          const el = document.getElementById('cursor-pos-badge');
+          if (el) el.textContent = `Ln ${cur.line + 1}, Col ${cur.ch + 1}`;
+        });
+
+        const cmWrapper = cmEditor.getWrapperElement();
+        if (cmWrapper) cmWrapper.style.setProperty('font-size', editorFontSize + 'px', 'important');
 
         cmEditor.on('focus', () => {
           if (editorContainer) editorContainer.classList.add('is-focused');
@@ -835,10 +929,13 @@
 
     function toggleStdin() {
       const panel = document.getElementById('stdin-panel');
+      const btn = document.getElementById('btn-toggle-stdin');
       if (panel.style.display === 'block') {
         panel.style.display = 'none';
+        if (btn) btn.textContent = '⌨ Custom Input';
       } else {
         panel.style.display = 'block';
+        if (btn) btn.textContent = '⌨ Hide Input';
         document.getElementById('stdin-input').focus();
       }
     }
@@ -887,18 +984,14 @@
     async function loadAllProblemsList() {
       try {
         const res = await API.getProblems();
-        if (res && res.success && res.problems) {
+        if (res && res.success && Array.isArray(res.problems)) {
           allProblemsList = res.problems;
           populateProblemSelector(res.problems);
-        } else if (typeof MockData !== 'undefined' && MockData.problems) {
-          allProblemsList = MockData.problems;
-          populateProblemSelector(MockData.problems);
         }
       } catch (err) {
-        if (typeof MockData !== 'undefined' && MockData.problems) {
-          allProblemsList = MockData.problems;
-          populateProblemSelector(MockData.problems);
-        }
+        console.error('Failed to load problem list', err);
+        const selector = document.getElementById('problem-selector');
+        if (selector) selector.innerHTML = '<option value="">Unable to load problems</option>';
       }
     }
 
@@ -917,12 +1010,10 @@
       const pId = parseInt(newId);
       if (!pId) return;
 
-      // Update URL without reload
       const newUrl = new URL(window.location);
       newUrl.searchParams.set('problem', pId);
       window.history.replaceState({}, '', newUrl);
 
-      // Clean output box & AI guidance
       if (outputBox) {
         outputBox.textContent = 'Program output will appear here after clicking Run Code...';
         outputBox.style.color = 'var(--text-ghost)';
@@ -944,41 +1035,48 @@
         if (res && res.success && res.problem) {
           currentProblem = res.problem;
           renderProblem(res.problem);
-        } else if (typeof MockData !== 'undefined' && MockData.problems) {
-          const mockP = MockData.problems.find(p => p.id === id) || MockData.problems[0];
-          if (mockP) {
-            currentProblem = mockP;
-            renderProblem(mockP);
-          }
+        } else {
+          document.getElementById('prob-title').textContent = 'Problem Not Found';
+          document.getElementById('prob-desc').textContent = 'Please select another problem from the dropdown above.';
         }
       } catch (err) {
         console.error('Error loading problem', err);
-        if (typeof MockData !== 'undefined' && MockData.problems) {
-          const mockP = MockData.problems.find(p => p.id === id) || MockData.problems[0];
-          if (mockP) {
-            currentProblem = mockP;
-            renderProblem(mockP);
-          }
-        }
+        document.getElementById('prob-title').textContent = 'Unable to Load Problem';
+        document.getElementById('prob-desc').textContent = err.message || 'Please ensure the backend server is running.';
       }
     }
 
     function renderProblem(prob) {
       document.getElementById('prob-title').textContent = prob.title;
       document.getElementById('prob-desc').textContent = prob.description;
-      document.getElementById('prob-output').textContent = prob.expected_output || prob.expectedOutput || 'Output';
+      document.getElementById('prob-output').textContent = prob.expected_output || prob.sample_output || 'Output';
 
-      const xpReward = prob.xp_reward || prob.xpReward || 100;
+      const ioWrap = document.getElementById('problem-io-specs');
+      const ioText = document.getElementById('prob-io-text');
+      const specLines = [];
+      if (prob.input_format) specLines.push(`<div><strong>Input:</strong> ${escapeHtml(prob.input_format)}</div>`);
+      if (prob.output_format) specLines.push(`<div><strong>Output:</strong> ${escapeHtml(prob.output_format)}</div>`);
+      if (prob.constraints) specLines.push(`<div><strong>Constraints:</strong> ${escapeHtml(prob.constraints)}</div>`);
+      if (ioWrap && ioText) {
+        if (specLines.length > 0) {
+          ioText.innerHTML = specLines.join('');
+          ioWrap.style.display = 'block';
+        } else {
+          ioWrap.style.display = 'none';
+        }
+      }
+
+      const xpReward = prob.xp_reward || 100;
       const xpTag = document.getElementById('mission-xp-tag');
       if (xpTag) xpTag.textContent = `★ +${xpReward} Points`;
+      const submitBtn = document.getElementById('btn-submit');
+      if (submitBtn) submitBtn.textContent = `Submit Solution (+${xpReward} Points)`;
 
       if (prob.sample_input) {
         document.getElementById('sample-input-section').style.display = 'block';
         document.getElementById('prob-input').textContent = prob.sample_input;
         const stdinEl = document.getElementById('stdin-input');
-        if (stdinEl) {
-          stdinEl.value = prob.sample_input;
-        }
+        if (stdinEl) stdinEl.value = prob.sample_input;
       } else {
         document.getElementById('sample-input-section').style.display = 'none';
         const stdinEl = document.getElementById('stdin-input');
@@ -987,31 +1085,35 @@
 
       const conceptsContainer = document.getElementById('prob-concepts');
       const concepts = Array.isArray(prob.concepts) ? prob.concepts : JSON.parse(prob.concepts || '[]');
-      conceptsContainer.innerHTML = concepts.map(c => `<span class="concept-tag" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; padding: 4px 10px; border-radius: 6px; font-size: 12px; margin-right: 6px;">${c}</span>`).join('');
+      conceptsContainer.innerHTML = concepts.map(c => `<span class="concept-tag" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; padding: 4px 10px; border-radius: 6px; font-size: 12px; margin-right: 6px;">${escapeHtml(c)}</span>`).join('');
 
       const hintContainer = document.getElementById('hint-decryptor-container');
-      const hints = Array.isArray(prob.progressive_hints) ? prob.progressive_hints : (Array.isArray(prob.progressiveHints) ? prob.progressiveHints : JSON.parse(prob.progressive_hints || '[]'));
+      const hints = Array.isArray(prob.progressive_hints) ? prob.progressive_hints : JSON.parse(prob.progressive_hints || '[]');
 
       if (hints.length > 0) {
         hintContainer.innerHTML = hints.map((h, idx) => `
           <div class="hint-card">
             <div class="hint-header">
-              <span class="hint-label">HINT 0${h.tier || idx+1}: ${h.title}</span>
+              <span class="hint-label">HINT 0${h.tier || idx+1}: ${escapeHtml(h.title || '')}</span>
               ${idx > 0 ? `<button class="hint-btn-unlock" id="hint-btn-${idx}" onclick="unlockHint(${idx})">🔓 Unlock Hint</button>` : '<span style="font-size: 10px; color: #34d399; font-weight: 700;">UNLOCKED</span>'}
             </div>
-            <div class="hint-body" id="hint-body-${idx}" style="${idx > 0 ? 'display: none;' : ''}">${h.text}</div>
+            <div class="hint-body" id="hint-body-${idx}" style="${idx > 0 ? 'display: none;' : ''}">${escapeHtml(h.text || '')}</div>
           </div>
         `).join('');
       } else {
         hintContainer.innerHTML = '<div style="font-size: 12px; color: var(--text-ghost);">No hints required for this basic problem.</div>';
       }
 
-      // Explicit problem-specific starter code
-      const starter = prob.starter_code || prob.starterCode || `#include <stdio.h>\n\nint main() {\n    // Problem: ${prob.title}\n    // Write your C solution here\n    \n    return 0;\n}\n`;
-      setCodeValue(starter);
+      const starter = prob.starter_code || `#include <stdio.h>\n\nint main() {\n    // Problem: ${prob.title}\n    // Write your C solution here\n    \n    return 0;\n}\n`;
+      const savedDraft = localStorage.getItem(getDraftKey(prob.id));
+      if (savedDraft && savedDraft.trim() && savedDraft !== starter) {
+        setCodeValue(savedDraft);
+        if (typeof Toast !== 'undefined') Toast.info('Restored your saved local draft. Click RESET for starter template.');
+      } else {
+        setCodeValue(starter);
+      }
       userHasTyped = false;
 
-      // Sync dropdown selector
       const selector = document.getElementById('problem-selector');
       if (selector && selector.value != prob.id) {
         selector.value = prob.id;
@@ -1047,6 +1149,9 @@
 
     btnClear.addEventListener('click', () => {
       userHasTyped = false;
+      if (currentProblem) {
+        try { localStorage.removeItem(getDraftKey(currentProblem.id)); } catch (e) {}
+      }
       const starter = (currentProblem && (currentProblem.starter_code || currentProblem.starterCode)) || '#include <stdio.h>\n\nint main() {\n    // Write your C solution here\n    \n    return 0;\n}\n';
       setCodeValue(starter);
       outputBox.textContent = 'Program output will appear here after clicking Run Code...';
@@ -1196,7 +1301,7 @@
     async function runCode() {
       const code = getCodeValue();
       if (!code.trim()) {
-        alert('Please enter your C code before running.');
+        if (typeof Toast !== 'undefined') Toast.warning('Please enter your C code before running.');
         focusEditor();
         return;
       }
@@ -1222,23 +1327,26 @@
 
         if (res.success) {
           runDot.className = 'status-dot online';
-          runStatus.textContent = 'EXECUTION SUCCESSFUL';
-          runStatus.style.color = '#10b981';
+          const execMs = res.execution_time_ms ? ` (${res.execution_time_ms}ms)` : '';
+          runStatus.textContent = res.test_passed === false ? `OUTPUT MISMATCH${execMs}` : (res.test_passed === true ? `SAMPLE PASSED${execMs}` : `EXECUTION SUCCESSFUL${execMs}`);
+          runStatus.style.color = res.test_passed === false ? '#f59e0b' : '#10b981';
           outputBox.textContent = (res.output !== undefined && res.output !== null && res.output !== '') ? res.output : '[Program completed execution with return code 0 (no output)]';
           outputBox.style.color = '#fff';
 
           if (res.test_passed === false && res.ai_feedback && !res.ai_feedback.ai_disabled) {
-            aiTab.style.display = 'block';
             renderAIFeedback(res.ai_feedback, 'DIAGNOSTIC LOGIC FEEDBACK');
-            // Keep Terminal Output active so student sees their exact program stdout
+            // Keep Terminal Output active so student sees their exact stdout, and toast them to open AI tab
             document.querySelectorAll('.output-tab').forEach(t => t.classList.remove('active'));
             document.querySelector('[data-tab="output"]').classList.add('active');
             tabOutput.style.display = 'block';
             tabAI.style.display = 'none';
+            if (typeof Toast !== 'undefined') Toast.warning('Output differs from expected. Click "AI Tutor Guidance" tab for help!');
+          } else if (res.test_passed === true && typeof Toast !== 'undefined') {
+            Toast.success('Sample output matched! Click Submit Solution to run all hidden test cases.');
           }
         } else {
           runDot.className = 'status-dot offline';
-          runStatus.textContent = 'COMPILATION ERROR';
+          runStatus.textContent = 'COMPILATION / RUNTIME ERROR';
           runStatus.style.color = '#f43f5e';
           outputBox.textContent = res.compiler_error || 'Compilation Error';
           outputBox.style.color = '#f43f5e';
@@ -1258,7 +1366,12 @@
     // ── Submit Solution ────────────────────────────────────────
     document.getElementById('btn-submit').addEventListener('click', async () => {
       const code = getCodeValue();
+      if (!code.trim()) {
+        if (typeof Toast !== 'undefined') Toast.warning('Please enter your C code before submitting.');
+        return;
+      }
       const btn = document.getElementById('btn-submit');
+      const xpReward = (currentProblem && currentProblem.xp_reward) || 100;
       btn.disabled = true;
       btn.textContent = 'Evaluating Solution...';
 
@@ -1273,36 +1386,45 @@
             renderAIFeedback(evalData.ai_feedback, 'TEST SUITE DIAGNOSTIC GUIDANCE');
           }
         } else {
-          alert('Submission failed: ' + (evalData.compiler_error || 'Error'));
+          outputBox.textContent = evalData.compiler_error || 'Compilation Error';
+          outputBox.style.color = '#f43f5e';
+          runDot.className = 'status-dot offline';
+          runStatus.textContent = 'COMPILATION ERROR';
+          runStatus.style.color = '#f43f5e';
+          if (typeof Toast !== 'undefined') Toast.error('Submission failed to compile. Check AI Tutor Guidance.');
           if (evalData.ai_feedback && !evalData.ai_feedback.ai_disabled) {
             renderAIFeedback(evalData.ai_feedback, 'SUBMISSION COMPILATION GUIDANCE');
           }
         }
       } catch (err) {
-        alert('Submission error: ' + err.message);
+        if (typeof Toast !== 'undefined') Toast.error('Submission error: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Submit Solution (+100 Points)';
+        btn.textContent = `Submit Solution (+${xpReward} Points)`;
       }
     });
 
     function renderTestCaseResults(results) {
       const list = document.getElementById('testcases-list');
       if (!list || !Array.isArray(results)) return;
-      list.innerHTML = results.map((tc, idx) => `
-        <div class="ai-card" style="border-left: 4px solid ${tc.passed ? '#10b981' : '#f43f5e'};">
-          <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-            <span style="font-weight: 700; font-size: 13px; color: #fff;">Test Case #${idx+1} ${tc.hidden ? '(Hidden)' : ''}</span>
-            <span style="font-size: 12px; font-weight: 700; color: ${tc.passed ? '#10b981' : '#f43f5e'};">${tc.passed ? '✓ PASSED' : '✗ FAILED'}</span>
-          </div>
-          ${!tc.hidden ? `
-            <div style="font-size: 12px; color: var(--text-ghost); font-family: var(--font-mono);">
-              <div>Expected: <span style="color: #34d399;">${tc.expected}</span></div>
-              <div>Actual: <span style="color: #38bdf8;">${tc.actual}</span></div>
+      list.innerHTML = results.map((tc, idx) => {
+        const isHid = Boolean(tc.hidden || tc.is_hidden || tc.expected === '[HIDDEN TEST CASE]');
+        return `
+          <div class="ai-card" style="border-left: 4px solid ${tc.passed ? '#10b981' : '#f43f5e'};">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+              <span style="font-weight: 700; font-size: 13px; color: #fff;">Test Case #${idx+1} ${isHid ? '(Hidden)' : ''}</span>
+              <span style="font-size: 12px; font-weight: 700; color: ${tc.passed ? '#10b981' : '#f43f5e'};">${tc.passed ? '✓ PASSED' : '✗ FAILED'}</span>
             </div>
-          ` : ''}
-        </div>
-      `).join('');
+            ${!isHid ? `
+              <div style="font-size: 12px; color: var(--text-ghost); font-family: var(--font-mono);">
+                ${tc.input !== undefined && tc.input !== '' ? `<div>Input: <span style="color: #e2e8f0;">${escapeHtml(tc.input)}</span></div>` : ''}
+                <div>Expected: <span style="color: #34d399;">${escapeHtml(tc.expected)}</span></div>
+                <div>Actual: <span style="color: #38bdf8;">${escapeHtml(tc.actual)}</span></div>
+              </div>
+            ` : '<div style="font-size: 11px; color: var(--text-ghost); font-family: var(--font-mono);">Hidden evaluation test case</div>'}
+          </div>
+        `;
+      }).join('');
     }
 
     function showResultModal(evalData) {
@@ -1310,15 +1432,33 @@
       const scoreVal = document.getElementById('result-score-value');
       const encourageEl = document.getElementById('result-encourage');
 
-      scoreVal.textContent = evalData.score;
-      scoreVal.style.color = evalData.is_hardcoded ? '#f59e0b' : '#10b981';
-      encourageEl.textContent = evalData.is_hardcoded ? '⚠️ Please write full program logic instead of printing fixed output' : '★ Solved Successfully! +' + (evalData.xp_earned || 100) + ' Points';
+      const scoreNum = Number(evalData.score ?? 0);
+      const passedAll = evalData.passed_test_cases === evalData.total_test_cases && evalData.total_test_cases > 0 && !evalData.is_hardcoded;
+
+      scoreVal.textContent = scoreNum.toFixed(1);
+      scoreVal.style.color = evalData.is_hardcoded ? '#f59e0b' : (passedAll ? '#10b981' : (scoreNum > 0 ? '#38bdf8' : '#f43f5e'));
+
+      if (evalData.is_hardcoded) {
+        encourageEl.textContent = '⚠️ Please write full program logic instead of printing fixed output';
+      } else if (passedAll) {
+        encourageEl.textContent = `★ All Test Cases Passed! +${evalData.xp_earned ?? 0} Points`;
+      } else if (scoreNum > 0) {
+        encourageEl.textContent = `◐ Partial Pass (${evalData.passed_test_cases}/${evalData.total_test_cases} tests) · Check AI Tutor Guidance`;
+      } else {
+        encourageEl.textContent = '✗ Output Did Not Match Test Cases · Check AI Tutor Guidance';
+      }
+
+      const corr = evalData.correctness_value ?? 0;
+      const appr = evalData.approach_value ?? 0;
+      const qual = evalData.code_quality_value ?? 0;
+      const crea = evalData.creativity_value ?? 0;
 
       document.getElementById('result-breakdown').innerHTML = `
-        <div class="score-row"><span>Test Cases Passed</span><span>${evalData.passed_test_cases || 0} / ${evalData.total_test_cases || 0}</span></div>
-        <div class="score-row"><span>Correctness Score</span><span>${evalData.correctness || evalData.correctness_value || 6.0} / 6.0</span></div>
-        <div class="score-row"><span>Code Quality</span><span>${evalData.codeQuality || evalData.approach_value || 2.0} / 2.0</span></div>
-        <div class="score-row"><span>Creativity & Efficiency</span><span>${evalData.creativity || evalData.creativity_value || 1.0} / 1.0</span></div>
+        <div class="score-row"><span>Test Cases Passed</span><span>${evalData.passed_test_cases ?? 0} / ${evalData.total_test_cases ?? 0}</span></div>
+        <div class="score-row"><span>Correctness Score</span><span>${Number(corr).toFixed(1)} / 6.0</span></div>
+        <div class="score-row"><span>Approach Score</span><span>${Number(appr).toFixed(1)} / 2.0</span></div>
+        <div class="score-row"><span>Code Quality</span><span>${Number(qual).toFixed(1)} / 1.0</span></div>
+        <div class="score-row"><span>Creativity & Efficiency</span><span>${Number(crea).toFixed(1)} / 1.0</span></div>
       `;
       overlay.classList.add('show');
     }
@@ -1338,16 +1478,17 @@
     async function triggerAIChallenge(difficulty = 'medium') {
       closeResult();
       closePracticeModal();
+      if (typeof Toast !== 'undefined') Toast.info('Generating adaptive practice challenge...');
       try {
         const concept = (currentProblem && currentProblem.concepts && currentProblem.concepts[0]) || 'Arrays';
         const res = await API.generateChallenge(concept, difficulty);
         if (res.success && res.problem_id) {
           window.location.href = `lab.html?problem=${res.problem_id}`;
         } else {
-          alert('Generating new adaptive practice challenge...');
+          if (typeof Toast !== 'undefined') Toast.error('Could not generate practice challenge.');
         }
       } catch (err) {
-        alert('Challenge generator error: ' + err.message);
+        if (typeof Toast !== 'undefined') Toast.error('Challenge generator error: ' + err.message);
       }
     }
 

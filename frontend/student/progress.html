@@ -107,7 +107,7 @@
           <div style="position: relative; width: 160px; height: 160px;">
             <canvas id="chart-success" width="160" height="160"></canvas>
             <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-              <div style="font-family: var(--font-cyber); font-size: 32px; font-weight: 900; color: var(--neon-cyan);">82%</div>
+              <div id="success-rate-label" style="font-family: var(--font-cyber); font-size: 32px; font-weight: 900; color: var(--neon-cyan);">0%</div>
               <div style="font-size: 10px; font-family: var(--font-mono); color: var(--text-ghost);">SUCCESS RATE</div>
             </div>
           </div>
@@ -116,9 +116,31 @@
     </div>
 
     <!-- Skill Matrices -->
-    <div class="chart-card-cyber" data-reveal>
+    <div class="chart-card-cyber" data-reveal style="margin-bottom: 24px;">
       <h3 style="font-size: var(--text-base); margin-bottom: 20px; color: #fff;">🧠 C Concept Competencies</h3>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;" id="progress-skills-grid"></div>
+    </div>
+
+    <!-- Submission History -->
+    <div class="chart-card-cyber" data-reveal>
+      <h3 style="font-size: var(--text-base); margin-bottom: 16px; color: #fff;">📜 Live Submission History</h3>
+      <div style="overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <thead>
+            <tr style="border-bottom: 1px solid var(--border-subtle); color: var(--text-ghost); text-align: left;">
+              <th style="padding: 10px;">Problem</th>
+              <th style="padding: 10px;">Mode</th>
+              <th style="padding: 10px;">Tests</th>
+              <th style="padding: 10px;">Score</th>
+              <th style="padding: 10px;">Status</th>
+              <th style="padding: 10px;">Date</th>
+            </tr>
+          </thead>
+          <tbody id="progress-history-tbody">
+            <tr><td colspan="6" style="padding: 16px; text-align: center; color: var(--text-ghost);">Loading submissions...</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -134,6 +156,7 @@
   <script src="../js/audio.js"></script>
   <script src="../js/gamification.js"></script>
   <script src="../js/cursor.js"></script>
+  <script src="../js/toast.js"></script>
   <script src="../js/animations.js"></script>
   <script src="../js/charts.js"></script>
   <script src="../js/three-scenes.js"></script>
@@ -142,61 +165,100 @@
   <script src="../js/app.js"></script>
 
   <script>
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
     App.init({
       role: 'student',
       activeNav: 'progress',
       onReady: async () => {
-        let skills = MockData.skills;
         try {
           const res = await API.getStudentProgress();
-          if (res.success && res.concepts_breakdown) {
-            skills = res.concepts_breakdown.map(c => ({
-              name: c.concept,
-              percentage: c.mastery
-            }));
+          if (!res || !res.success) throw new Error('Unable to load progress.');
+
+          const profile = res.profile || {};
+          const skills = (res.concepts_breakdown || []).map(c => ({
+            name: c.concept,
+            percentage: c.mastery || 0,
+            status: c.status,
+            completed: c.problems_completed || 0,
+            total: c.problems_total || 0
+          }));
+          const journeyNodes = res.journey_nodes || [];
+          const weeklyProgress = (res.weekly_progress && res.weekly_progress.length > 0)
+            ? res.weekly_progress
+            : [{ week: 'Now', avgScore: profile.average_score || 0, successRate: profile.success_rate || 0, problems: profile.total_attempts || 0 }];
+          const successRate = profile.success_rate || 0;
+
+          if (typeof Gamification !== 'undefined' && Gamification.syncFromProfile) {
+            Gamification.syncFromProfile(profile);
+          }
+
+          document.getElementById('success-rate-label').textContent = `${successRate}%`;
+
+          // 3D Journey Constellation from real concept mastery
+          ThreeScenes.createJourneyMapScene('journey-canvas', journeyNodes, (node) => {
+            if (typeof SoundFX !== 'undefined') SoundFX.playClick();
+            if (typeof Toast !== 'undefined') {
+              Toast.info(`<strong>${esc(node.name)}</strong> · ${node.completed || 0}/${node.problems || 0} Solved (${node.mastery || 0}% Mastery)`);
+            }
+          });
+
+          // Charts from real DB data
+          Charts.createProgressTimeline('chart-timeline', weeklyProgress);
+          Charts.createSuccessRate('chart-success', successRate);
+
+          // Skills Gauges
+          const grid = document.getElementById('progress-skills-grid');
+          grid.innerHTML = '';
+          skills.forEach((s, idx) => {
+            const el = document.createElement('div');
+            el.className = 'skill-bar';
+            el.innerHTML = `
+              <div class="skill-bar-header">
+                <span class="skill-bar-name" style="font-size: 13px;">${esc(s.name)} <span style="font-size: 10px; color: var(--text-ghost);">(${s.completed}/${s.total})</span></span>
+                <span class="skill-bar-value" style="color: var(--neon-cyan);">${s.percentage}%</span>
+              </div>
+              <div class="progress-bar" style="height: 6px;">
+                <div class="progress-bar-fill" id="p-skill-${idx}" style="width: 0%;
+                  background: ${s.percentage >= 80 ? 'linear-gradient(90deg, #059669, #00f5d4)' :
+                                s.percentage >= 60 ? 'linear-gradient(90deg, #6366f1, #00f2fe)' :
+                                'linear-gradient(90deg, #d97706, #ffb703)'};">
+                </div>
+              </div>
+            `;
+            grid.appendChild(el);
+
+            setTimeout(() => {
+              Animations.animateProgressBar(document.getElementById(`p-skill-${idx}`), s.percentage, { delay: 0.1 });
+            }, 250 + idx * 60);
+          });
+
+          // History table
+          const histBody = document.getElementById('progress-history-tbody');
+          const subs = res.recent_submissions || [];
+          if (subs.length === 0) {
+            histBody.innerHTML = '<tr><td colspan="6" style="padding: 18px; text-align: center; color: var(--text-ghost);">No submissions recorded yet.</td></tr>';
+          } else {
+            histBody.innerHTML = subs.map(s => {
+              const ok = s.status === 'completed' || s.status === 'passed';
+              return `
+                <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
+                  <td style="padding: 10px; color: #fff; font-weight: 600;">${esc(s.problem_title)}</td>
+                  <td style="padding: 10px; font-family: var(--font-mono); color: var(--text-ghost);">${esc((s.mode || 'practice').toUpperCase())}</td>
+                  <td style="padding: 10px; font-family: var(--font-mono);">${s.passed_test_cases || 0} / ${s.total_test_cases || 0}</td>
+                  <td style="padding: 10px; font-family: var(--font-mono); font-weight: 700; color: ${ok ? 'var(--neon-emerald)' : 'var(--neon-amber)'};">${s.score} / 10</td>
+                  <td style="padding: 10px; color: ${ok ? 'var(--neon-emerald)' : '#f87171'}; font-weight: 700;">${esc((s.status || '').toUpperCase())}</td>
+                  <td style="padding: 10px; font-family: var(--font-mono); color: var(--text-ghost);">${s.timestamp ? App.formatDate(s.timestamp) : '-'}</td>
+                </tr>
+              `;
+            }).join('');
           }
         } catch (e) {
-          console.warn('API error, using default skills matrix', e);
+          console.error('Failed to load student progress', e);
+          if (typeof Toast !== 'undefined') Toast.error('Unable to load live progress data.');
         }
-
-        // 3D Journey Constellation
-        ThreeScenes.createJourneyMapScene('journey-canvas', MockData.journeyNodes, (node) => {
-          if (typeof SoundFX !== 'undefined') SoundFX.playClick();
-          if (typeof Toast !== 'undefined') {
-            Toast.info(`<strong>${node.name}</strong> · ${node.problems} Total Lab Programs`);
-          }
-        });
-
-
-        // Charts
-        Charts.createProgressTimeline('chart-timeline', MockData.weeklyProgress);
-        Charts.createSuccessRate('chart-success', MockData.student.successRate);
-
-        // Skills Gauges
-        const grid = document.getElementById('progress-skills-grid');
-        grid.innerHTML = '';
-        skills.forEach((s, idx) => {
-          const el = document.createElement('div');
-          el.className = 'skill-bar';
-          el.innerHTML = `
-            <div class="skill-bar-header">
-              <span class="skill-bar-name" style="font-size: 13px;">${s.name}</span>
-              <span class="skill-bar-value" style="color: var(--neon-cyan);">${s.percentage}%</span>
-            </div>
-            <div class="progress-bar" style="height: 6px;">
-              <div class="progress-bar-fill" id="p-skill-${idx}" style="width: 0%;
-                background: ${s.percentage >= 80 ? 'linear-gradient(90deg, #059669, #00f5d4)' :
-                              s.percentage >= 60 ? 'linear-gradient(90deg, #6366f1, #00f2fe)' :
-                              'linear-gradient(90deg, #d97706, #ffb703)'};">
-              </div>
-            </div>
-          `;
-          grid.appendChild(el);
-
-          setTimeout(() => {
-            Animations.animateProgressBar(document.getElementById(`p-skill-${idx}`), s.percentage, { delay: 0.1 });
-          }, 300 + idx * 60);
-        });
       }
     });
 

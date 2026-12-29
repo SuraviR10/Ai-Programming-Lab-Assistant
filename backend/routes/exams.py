@@ -133,6 +133,8 @@ def start_exam(exam_id: int, request: StartExamRequest, db: Session = Depends(ge
             "duration_minutes": e.duration_minutes,
             "remaining_seconds": remaining_sec,
             "status": session.status,
+            "score": session.score,
+            "submitted_at": session.submitted_at.isoformat() if session.submitted_at else None,
             "problems": prob_details
         }
     }
@@ -219,7 +221,7 @@ def submit_exam(exam_id: int, request: SubmitExamRequest, db: Session = Depends(
     breakdown = []
 
     from services.gcc_service import compile_and_run
-    from database import TestCase, Submission, LabActivity
+    from database import TestCase, Submission, LabActivity, User
 
     for p in problems:
         code = request.code_map.get(str(p.id)) or request.code_map.get(p.id) or ""
@@ -231,11 +233,14 @@ def submit_exam(exam_id: int, request: SubmitExamRequest, db: Session = Depends(
         passed_tc = 0
         prob_status = "NOT_ATTEMPTED"
         comp_error = ""
+        avg_exec_ms = 0.0
 
         if code.strip():
             compiled_ok = True
+            total_exec_ms = 0.0
             for tc in test_cases:
                 run_res = compile_and_run(code, input_data=tc.input_data)
+                total_exec_ms += run_res.get("execution_time_ms", 0.0)
                 if not run_res["success"]:
                     compiled_ok = False
                     comp_error = run_res.get("compiler_error", "Compilation failed.")
@@ -246,6 +251,7 @@ def submit_exam(exam_id: int, request: SubmitExamRequest, db: Session = Depends(
                     if _compare_outputs(actual, expected):
                         passed_tc += 1
 
+            avg_exec_ms = round(total_exec_ms / max(1, total_tc), 2)
             if not compiled_ok:
                 prob_status = "COMPILATION_ERROR"
                 prob_score = 0.0
@@ -268,7 +274,7 @@ def submit_exam(exam_id: int, request: SubmitExamRequest, db: Session = Depends(
             total_test_cases=total_tc,
             xp_earned=int(prob_score * 10),
             mode="exam",
-            execution_time_ms=50.0
+            execution_time_ms=avg_exec_ms
         )
         db.add(sub)
 
@@ -289,6 +295,12 @@ def submit_exam(exam_id: int, request: SubmitExamRequest, db: Session = Depends(
     session.status = "submitted"
     session.submitted_at = datetime.now(timezone.utc)
     session.score = total_score
+
+    # Award XP to student profile
+    user = db.query(User).filter(User.user_id == request.student_id).first()
+    if user:
+        user.current_xp += int(total_score * 10)
+        user.level = max(1, (user.current_xp // 350) + 1)
 
     # Log completion activity
     activity = LabActivity(

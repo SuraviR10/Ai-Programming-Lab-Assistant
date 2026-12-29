@@ -11,7 +11,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from database import get_db, WriteUp, WriteUpSession, Problem, TestCase, Submission, LabActivity
+from database import get_db, WriteUp, WriteUpSession, Problem, TestCase, Submission, LabActivity, User
 
 router = APIRouter(prefix="/api/writeups", tags=["writeups"])
 
@@ -23,11 +23,13 @@ class StartWriteupRequest(BaseModel):
 class AutosaveWriteupRequest(BaseModel):
     student_id: str = "STU2024001"
     code_map: dict # {problem_id: code_string}
+    analysis_map: dict | None = None
 
 
 class SubmitWriteupRequest(BaseModel):
     student_id: str = "STU2024001"
     code_map: dict # {problem_id: code_string}
+    analysis_map: dict | None = None
 
 
 @router.get("")
@@ -110,6 +112,12 @@ def start_writeup(writeup_id: int, request: StartWriteupRequest, db: Session = D
 
     prob_details = []
     saved_map = json.loads(session.saved_code) if session.saved_code else {}
+    saved_analysis = {}
+    try:
+        raw_an = getattr(session, "analysis_data", None)
+        saved_analysis = json.loads(raw_an) if raw_an else {}
+    except Exception:
+        saved_analysis = {}
 
     for p in problems:
         prob_details.append({
@@ -135,6 +143,9 @@ def start_writeup(writeup_id: int, request: StartWriteupRequest, db: Session = D
             "duration_minutes": w.duration_minutes,
             "remaining_seconds": remaining_sec,
             "status": session.status,
+            "score": session.score,
+            "submitted_at": session.submitted_at.isoformat() if session.submitted_at else None,
+            "analysis_map": saved_analysis,
             "problems": prob_details
         }
     }
@@ -142,6 +153,7 @@ def start_writeup(writeup_id: int, request: StartWriteupRequest, db: Session = D
 
 @router.post("/{writeup_id}/autosave")
 def autosave_writeup(writeup_id: int, request: AutosaveWriteupRequest, db: Session = Depends(get_db)):
+    w = db.query(WriteUp).filter(WriteUp.id == writeup_id).first()
     session = db.query(WriteUpSession).filter(
         WriteUpSession.writeup_id == writeup_id,
         WriteUpSession.student_id == request.student_id
@@ -152,8 +164,9 @@ def autosave_writeup(writeup_id: int, request: AutosaveWriteupRequest, db: Sessi
             writeup_id=writeup_id,
             student_id=request.student_id,
             start_time=datetime.now(timezone.utc),
-            duration_minutes=30,
+            duration_minutes=w.duration_minutes if w else 30,
             saved_code=json.dumps(request.code_map),
+            analysis_data=json.dumps(request.analysis_map or {}),
             status="active"
         )
         db.add(session)
@@ -162,6 +175,8 @@ def autosave_writeup(writeup_id: int, request: AutosaveWriteupRequest, db: Sessi
 
     if session.status == "active":
         session.saved_code = json.dumps(request.code_map)
+        if request.analysis_map is not None:
+            session.analysis_data = json.dumps(request.analysis_map)
         db.commit()
         return {"success": True, "message": "Draft code auto-saved successfully."}
 
@@ -232,8 +247,10 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
 
         if code.strip():
             compiled_ok = True
+            total_exec_ms = 0.0
             for tc in test_cases:
                 run_res = compile_and_run(code, input_data=tc.input_data)
+                total_exec_ms += run_res.get("execution_time_ms", 0.0)
                 if not run_res["success"]:
                     compiled_ok = False
                     comp_error = run_res.get("compiler_error", "Compilation failed.")
@@ -244,6 +261,7 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
                     if _compare_outputs(actual, expected):
                         passed_tc += 1
 
+            avg_exec_ms = round(total_exec_ms / max(1, total_tc), 2)
             if not compiled_ok:
                 prob_status = "COMPILATION_ERROR"
                 prob_score = 0.0
@@ -252,6 +270,7 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
                 prob_status = "PASSED" if passed_tc == total_tc else ("PARTIAL" if passed_tc > 0 else "FAILED")
         else:
             prob_score = 0.0
+            avg_exec_ms = 0.0
 
         total_score += prob_score
 
@@ -266,7 +285,7 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
             total_test_cases=total_tc,
             xp_earned=int(prob_score * 10),
             mode="writeup",
-            execution_time_ms=50.0
+            execution_time_ms=avg_exec_ms
         )
         db.add(sub)
 
@@ -284,9 +303,18 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
     total_score = min(10.0, max(0.0, round(total_score, 1)))
 
     session.saved_code = json.dumps(request.code_map)
+    if request.analysis_map is not None:
+        session.analysis_data = json.dumps(request.analysis_map)
     session.status = "submitted"
     session.submitted_at = datetime.now(timezone.utc)
     session.score = total_score
+
+    # Award XP to student profile
+    xp_award = int(total_score * 10)
+    user = db.query(User).filter(User.user_id == request.student_id).first()
+    if user:
+        user.current_xp += xp_award
+        user.level = max(1, (user.current_xp // 350) + 1)
 
     # Log activity
     activity = LabActivity(

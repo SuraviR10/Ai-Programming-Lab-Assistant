@@ -34,6 +34,11 @@ const API = (() => {
     }
   }
 
+  // ── System Health API ──
+  async function getHealth() {
+    return await request('/api/health');
+  }
+
   // ── Auth API ──
   async function login(userId, role = 'student') {
     const data = await request('/api/auth/login', {
@@ -44,18 +49,26 @@ const API = (() => {
       localStorage.setItem('codeverse_user_id', data.user_id);
       localStorage.setItem('codeverse_user_name', data.full_name);
       localStorage.setItem('codeverse_role', data.role);
+      localStorage.setItem('codeverse_xp', String(data.current_xp || 0));
+      localStorage.setItem('codeverse_streak', String(data.streak_days || 0));
+      localStorage.setItem('codeverse_level', String(data.level || 1));
+      localStorage.setItem('codeverse_rank', data.rank || 'Novice Coder');
     }
     return data;
   }
 
+  function logout() {
+    ['codeverse_user_id', 'codeverse_user_name', 'codeverse_role', 'codeverse_xp', 'codeverse_streak', 'codeverse_level', 'codeverse_rank'].forEach(k => localStorage.removeItem(k));
+  }
+
   // ── Problems API ──
   async function getProblems() {
-    const studentId = getStudentId();
+    const studentId = encodeURIComponent(getStudentId());
     return await request(`/api/problems?student_id=${studentId}`);
   }
 
   async function getProblem(id) {
-    const studentId = getStudentId();
+    const studentId = encodeURIComponent(getStudentId());
     return await request(`/api/problems/${id}?student_id=${studentId}`);
   }
 
@@ -67,7 +80,8 @@ const API = (() => {
         code,
         problem_id: problemId,
         input_data: inputData,
-        mode
+        mode,
+        student_id: getStudentId()
       })
     });
   }
@@ -100,7 +114,7 @@ const API = (() => {
 
   // ── Write-Ups API ──
   async function getWriteups() {
-    const studentId = getStudentId();
+    const studentId = encodeURIComponent(getStudentId());
     return await request(`/api/writeups?student_id=${studentId}`);
   }
 
@@ -112,25 +126,25 @@ const API = (() => {
     });
   }
 
-  async function autosaveWriteup(id, codeMap) {
+  async function autosaveWriteup(id, codeMap, analysisMap = null) {
     const studentId = getStudentId();
     return await request(`/api/writeups/${id}/autosave`, {
       method: 'POST',
-      body: JSON.stringify({ student_id: studentId, code_map: codeMap })
+      body: JSON.stringify({ student_id: studentId, code_map: codeMap, analysis_map: analysisMap })
     });
   }
 
-  async function submitWriteup(id, codeMap) {
+  async function submitWriteup(id, codeMap, analysisMap = null) {
     const studentId = getStudentId();
     return await request(`/api/writeups/${id}/submit`, {
       method: 'POST',
-      body: JSON.stringify({ student_id: studentId, code_map: codeMap })
+      body: JSON.stringify({ student_id: studentId, code_map: codeMap, analysis_map: analysisMap })
     });
   }
 
   // ── Exams API ──
   async function getExams() {
-    const studentId = getStudentId();
+    const studentId = encodeURIComponent(getStudentId());
     return await request(`/api/exams?student_id=${studentId}`);
   }
 
@@ -160,8 +174,13 @@ const API = (() => {
 
   // ── Student Progress API ──
   async function getStudentProgress() {
-    const studentId = getStudentId();
+    const studentId = encodeURIComponent(getStudentId());
     return await request(`/api/student/progress?student_id=${studentId}`);
+  }
+
+  async function getStudentSubmissions() {
+    const studentId = encodeURIComponent(getStudentId());
+    return await request(`/api/student/submissions?student_id=${studentId}`);
   }
 
   // ── Faculty Console API ──
@@ -174,7 +193,11 @@ const API = (() => {
   }
 
   async function getFacultyStudentDetail(studentId) {
-    return await request(`/api/faculty/students/${studentId}`);
+    return await request(`/api/faculty/students/${encodeURIComponent(studentId)}`);
+  }
+
+  async function getFacultyWriteups() {
+    return await request('/api/faculty/writeups');
   }
 
   async function createWriteup(writeupData) {
@@ -184,10 +207,26 @@ const API = (() => {
     });
   }
 
+  async function deleteWriteup(writeupId) {
+    return await request(`/api/faculty/writeups/${writeupId}`, {
+      method: 'DELETE'
+    });
+  }
+
+  async function getFacultyExams() {
+    return await request('/api/faculty/exams');
+  }
+
   async function createExam(examData) {
     return await request('/api/faculty/exams', {
       method: 'POST',
       body: JSON.stringify(examData)
+    });
+  }
+
+  async function deleteExam(examId) {
+    return await request(`/api/faculty/exams/${examId}`, {
+      method: 'DELETE'
     });
   }
 
@@ -300,9 +339,11 @@ const API = (() => {
   }
 
   return {
+    getHealth,
     getStudentId,
     getRole,
     login,
+    logout,
     getProblems,
     getProblem,
     runCode,
@@ -317,6 +358,7 @@ const API = (() => {
     autosaveExam,
     submitExam,
     getStudentProgress,
+    getStudentSubmissions,
     getFacultyDashboard,
     getFacultyStudents,
     getFacultyStudentDetail,
@@ -324,8 +366,12 @@ const API = (() => {
     createProblemManually,
     updateProblem,
     deleteFacultyProblem,
+    getFacultyWriteups,
     createWriteup,
+    deleteWriteup,
+    getFacultyExams,
     createExam,
+    deleteExam,
     getSuspiciousSubmissions,
     reviewSubmission,
     getSimilarityReports,

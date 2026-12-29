@@ -48,9 +48,13 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         total_exec_time = 0.0
         test_details = []
         hidden_failed_count = 0
+        hidden_total_count = 0
+        hidden_passed_count = 0
 
         # 1. Execute against all test cases
         for idx, tc in enumerate(test_cases, 1):
+            if tc.is_hidden:
+                hidden_total_count += 1
             run_res = compile_and_run(student_code, input_data=tc.input_data)
 
             if not run_res["success"]:
@@ -68,6 +72,7 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
                     execution_time_ms=run_res.get("execution_time_ms", 0)
                 )
                 db.add(sub)
+                db.add(LabActivity(student_id=student_id, action="compile_error", details=f"Compilation error on Problem #{problem_id} (line {run_res.get('line')})"))
                 db.commit()
 
                 # Call Groq AI Error Analyzer with COMPLETE student code on compilation error
@@ -96,11 +101,15 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
             is_match = _compare_outputs(actual, expected)
             if is_match:
                 passed_count += 1
+                if tc.is_hidden:
+                    hidden_passed_count += 1
             elif tc.is_hidden:
                 hidden_failed_count += 1
 
             test_details.append({
                 "case_number": idx,
+                "hidden": bool(tc.is_hidden),
+                "is_hidden": bool(tc.is_hidden),
                 "passed": is_match,
                 "input": tc.input_data if not tc.is_hidden else "[HIDDEN TEST CASE]",
                 "expected": expected if not tc.is_hidden else "[HIDDEN TEST CASE]",
@@ -200,6 +209,7 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         db.flush()
 
         # Save Submission Analysis Telemetry
+        hidden_ratio = round(hidden_passed_count / hidden_total_count, 2) if hidden_total_count > 0 else (1.0 if is_completed else 0.0)
         analysis = SubmissionAnalysis(
             submission_id=sub.id,
             student_id=student_id,
@@ -208,7 +218,7 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
             hardcoding_risk_score=static_analysis["hardcoding_risk_score"],
             has_input_ops=static_analysis["has_input_ops"],
             has_static_output=static_analysis["has_constant_print"],
-            hidden_passed_ratio=round((passed_count - (total_cases - hidden_failed_count)) / max(1, hidden_failed_count), 2),
+            hidden_passed_ratio=hidden_ratio,
             static_analysis_summary=json.dumps(static_analysis["evidence"]),
             ai_analysis_result=json.dumps(ai_analysis),
             evidence_notes="; ".join(static_analysis["evidence"]),
@@ -216,13 +226,22 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         )
         db.add(analysis)
 
-        # Update User XP & Level
+        # Update User XP & Level (avoid awarding full XP repeatedly for the exact same already-solved problem)
+        already_completed = db.query(Submission).filter(
+            Submission.student_id == student_id,
+            Submission.problem_id == problem_id,
+            Submission.status.in_(["completed", "passed"]),
+            Submission.id != sub.id
+        ).first() is not None
+
         user = db.query(User).filter(User.user_id == student_id).first()
+        effective_xp = total_xp_earned if not already_completed else 0
         if user:
-            user.current_xp += total_xp_earned
-            user.level = max(1, user.current_xp // 350)
-            if is_creative and "Architect" not in user.rank:
+            user.current_xp += effective_xp
+            user.level = max(1, (user.current_xp // 350) + 1)
+            if is_creative and is_completed and "Architect" not in (user.rank or ""):
                 user.rank = "Code Architect"
+            sub.xp_earned = effective_xp
 
         # Log Activity
         act_details = f"Submitted Problem #{problem_id} ({passed_count}/{total_cases} passed, Status: {final_status})"
@@ -253,16 +272,16 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
             "test_details": test_details,
             "test_case_results": test_details,
             "ai_feedback": ai_feedback,
-            "xp_earned": total_xp_earned,
+            "xp_earned": effective_xp,
             "is_creative": is_creative,
             "is_hardcoded": is_hardcoded,
             "hardcoding_risk_score": static_analysis["hardcoding_risk_score"],
             "execution_time_ms": round(total_exec_time / max(1, total_cases), 2),
             "feedback": feedback_msg,
             "correctness_value": round((passed_count / total_cases) * 6.0, 1),
-            "approach_value": 2.0 if (is_completed and not is_hardcoded) else 1.0,
-            "code_quality_value": 1.0,
-            "creativity_value": 1.0 if is_creative else 0.5
+            "approach_value": 2.0 if (is_completed and not is_hardcoded) else (1.0 if passed_count > 0 else 0.0),
+            "code_quality_value": 1.0 if not is_hardcoded else 0.0,
+            "creativity_value": 1.0 if (is_creative and is_completed and not is_hardcoded) else (0.5 if (is_completed and not is_hardcoded) else 0.0)
         }
 
     finally:
@@ -281,15 +300,16 @@ def _detect_creativity(code: str, problem_id: int) -> bool:
     Detects if the student used an alternative valid approach
     (e.g., ternary operators, bitwise logic, custom functions, or pointer arithmetic).
     """
-    code_clean = code.lower()
     if problem_id == 4: # Even/Odd
         if "& 1" in code or "&1" in code:
             return True
     if problem_id == 3: # Largest of three
         if "?" in code and ":" in code:
             return True
-    if "int " in code_clean and "(" in code_clean and "main" not in code_clean and "printf" not in code_clean:
-        return True # Custom function declared
+    # Detect user-defined helper functions besides main()
+    funcs = re.findall(r'\b(?:int|long|float|double|char|void)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(', code)
+    if any(fn not in {"main", "printf", "scanf", "if", "for", "while", "switch", "return"} for fn in funcs):
+        return True
     if "*" in code and "->" in code:
         return True
     return False

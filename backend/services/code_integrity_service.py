@@ -6,10 +6,13 @@ and pairwise similarity analysis (resilient to variable renaming, whitespace mod
 
 import re
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Tuple
 from sqlalchemy.orm import Session
 from database import SessionLocal, Submission, Problem, ManualProgram, CodeSimilarityAnalysis, User
+
+logger = logging.getLogger(__name__)
 
 # Standard C reserved keywords and standard I/O library identifiers to preserve
 C_KEYWORDS = {
@@ -189,9 +192,12 @@ def analyze_and_store_submission_integrity(
         
         # 1. Compare against Problem Reference Code if present
         ref_code = None
-        if problem and problem.starter_code and "Write your solution" not in problem.starter_code:
+        prob_ref = getattr(problem, "reference_code", None) if problem else None
+        if prob_ref and prob_ref.strip():
+            ref_code = prob_ref
+        elif problem and problem.starter_code and not any(m in problem.starter_code for m in ["Write your solution", "Write your C solution", "Write your code here", "Implement solution"]):
             ref_code = problem.starter_code
-            
+
         # Check ManualProgram reference code
         manual_prog = db.query(ManualProgram).filter(ManualProgram.title == (problem.title if problem else "")).first()
         if manual_prog and manual_prog.reference_code:

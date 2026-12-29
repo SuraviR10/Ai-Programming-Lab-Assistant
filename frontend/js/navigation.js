@@ -87,11 +87,11 @@ const Navigation = (() => {
         ${role === 'student' ? `
           <div style="margin-bottom: 14px; padding: 10px; background: var(--bg-deepest); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-              <span style="font-size: 10px; font-family: var(--font-cyber); color: var(--neon-cyan);" data-hud-level>LEVEL 08</span>
-              <span style="font-size: 10px; font-family: var(--font-mono); color: var(--xp-gold);" data-hud-xp>2,840 Points</span>
+              <span style="font-size: 10px; font-family: var(--font-cyber); color: var(--neon-cyan);" data-hud-level>LEVEL 01</span>
+              <span style="font-size: 10px; font-family: var(--font-mono); color: var(--xp-gold);" data-hud-xp>0 Points</span>
             </div>
             <div class="xp-bar-container" style="height: 4px;">
-              <div class="xp-bar-fill" data-hud-xp-fill style="width: 78%;"></div>
+              <div class="xp-bar-fill" data-hud-xp-fill style="width: 0%;"></div>
             </div>
           </div>
         ` : ''}
@@ -111,7 +111,7 @@ const Navigation = (() => {
           </button>
         </div>
 
-        <a href="${resolveHref('login.html')}" class="nav-item" style="color: var(--text-faint); margin-bottom: 0;">
+        <a href="${resolveHref('login.html')}" class="nav-item" style="color: var(--text-faint); margin-bottom: 0;" onclick="if (typeof API !== 'undefined' && API.logout) API.logout();">
           ${icons.logout}
           <span>Sign Out</span>
         </a>
@@ -126,8 +126,34 @@ const Navigation = (() => {
     const sidebar = renderSidebar(role, activeId);
     document.body.prepend(sidebar);
 
+    if (!document.getElementById('mobile-nav-toggle')) {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'sidebar-backdrop';
+      backdrop.id = 'sidebar-backdrop';
+      backdrop.addEventListener('click', () => {
+        sidebar.classList.remove('mobile-open');
+        backdrop.classList.remove('open');
+        const btn = document.getElementById('mobile-nav-toggle');
+        if (btn) btn.innerHTML = '☰';
+      });
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.id = 'mobile-nav-toggle';
+      toggleBtn.className = 'mobile-nav-toggle';
+      toggleBtn.setAttribute('aria-label', 'Toggle navigation menu');
+      toggleBtn.innerHTML = '☰';
+      toggleBtn.addEventListener('click', () => {
+        const isOpen = sidebar.classList.toggle('mobile-open');
+        backdrop.classList.toggle('open', isOpen);
+        toggleBtn.innerHTML = isOpen ? '✕' : '☰';
+      });
+
+      document.body.appendChild(backdrop);
+      document.body.appendChild(toggleBtn);
+    }
+
     const main = document.querySelector('.main-content');
-    if (main) {
+    if (main && window.innerWidth > 900) {
       main.style.marginLeft = '260px';
     }
 

@@ -76,16 +76,29 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
             "text": True,
             "timeout": timeout_sec,
         }
-        if input_data:
-            run_kwargs["input"] = input_data
+        if input_data is not None and input_data != "":
+            run_kwargs["input"] = input_data if input_data.endswith("\n") else input_data + "\n"
 
         run_result = subprocess.run([exe_path], **run_kwargs)
 
         exec_time = round((time.time() - start_time) * 1000, 2)
 
+        if run_result.returncode < 0 or run_result.returncode >= 3221225472:
+            crash_hint = "Segmentation fault or invalid memory access."
+            if run_result.returncode == 3221225620:
+                crash_hint = "Runtime error: Division by zero."
+            return {
+                "success": False,
+                "compiler_error": f"Runtime Error (exit code {run_result.returncode}): {crash_hint} {run_result.stderr.strip()}".strip(),
+                "line": None,
+                "execution_time_ms": exec_time,
+            }
+
         return {
             "success": True,
             "output": run_result.stdout.strip(),
+            "stderr": run_result.stderr.strip(),
+            "return_code": run_result.returncode,
             "execution_time_ms": exec_time,
         }
 

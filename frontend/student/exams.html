@@ -182,10 +182,10 @@
     <!-- Navigation Tabs -->
     <div class="tab-nav">
       <button class="tab-btn active" onclick="switchTab(event, 'tab-exams')">
-        <span>⏱️</span> Strict Practical Exams (<span id="count-exams">1</span>)
+        <span>⏱️</span> Strict Practical Exams (<span id="count-exams">0</span>)
       </button>
       <button class="tab-btn" onclick="switchTab(event, 'tab-writeups')">
-        <span>📝</span> Weekly Lab Write-Ups (<span id="count-writeups">1</span>)
+        <span>📝</span> Weekly Lab Write-Ups (<span id="count-writeups">0</span>)
       </button>
     </div>
 
@@ -231,8 +231,11 @@
       role: 'student',
       activeNav: 'exams',
       onReady: async () => {
-        await loadExams();
-        await loadWriteups();
+        await Promise.all([loadExams(), loadWriteups()]);
+        setInterval(() => {
+          loadExams();
+          loadWriteups();
+        }, 12000);
       }
     });
 
@@ -318,6 +321,8 @@
 
         grid.innerHTML = writeups.map(w => {
           const isSubmitted = w.status === 'submitted';
+          const isExpired = w.status === 'expired';
+          const policyLabel = (w.ai_policy === 'none') ? 'AI Disabled' : (w.ai_policy === 'full' ? 'Full AI Tutor' : 'Limited AI Hints');
 
           return `
             <div class="exam-card writeup-mode">
@@ -337,7 +342,7 @@
                 <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;">
                   <span style="background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #a5b4fc;">${escapeHtml(w.topics)}</span>
                   <span style="background: rgba(255,255,255,0.06); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #38bdf8;">${w.questions_count} Problems</span>
-                  <span style="background: rgba(99,102,241,0.15); color: #818cf8; padding: 3px 8px; border-radius: 4px; font-size: 11px;">Algorithm Analysis</span>
+                  <span style="background: rgba(99,102,241,0.15); color: #818cf8; padding: 3px 8px; border-radius: 4px; font-size: 11px;">${policyLabel}</span>
                 </div>
               </div>
 
@@ -350,9 +355,13 @@
                   <button class="btn" onclick="window.location.href='writeup.html?id=${w.id}'" style="width: 100%; padding: 10px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); color: #fff; border-radius: 8px; font-weight: 700; cursor: pointer;">
                     View Write-Up Solutions
                   </button>
+                ` : isExpired ? `
+                  <div style="padding: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); border-radius: 8px; color: #f87171; text-align: center; font-size: 12px; font-weight: 700;">
+                    ⌛ TIME EXPIRED
+                  </div>
                 ` : `
                   <button class="btn btn-primary" onclick="window.location.href='writeup.html?id=${w.id}'" style="width: 100%; padding: 12px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 8px; color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 0 20px rgba(99,102,241,0.4); display: flex; justify-content: center; align-items: center; gap: 8px;">
-                    <span>✍️</span> Start Weekly Write-Up
+                    <span>✍️</span> ${w.status === 'active' ? 'Resume Weekly Write-Up' : 'Start Weekly Write-Up'}
                   </button>
                 `}
               </div>

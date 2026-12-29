@@ -331,48 +331,73 @@
     });
 
     let isSubmitting = false;
+    let isReadOnly = false;
+    let proctoringReady = false;
+    const MAX_VIOLATIONS = 3;
 
-    // ── Immediate Auto-Termination & Auto-Submission on Tab Switch ──
+    // ── Proctored 3-Strike Anti-Cheat Monitoring ──
     document.addEventListener('contextmenu', (e) => e.preventDefault());
 
     document.addEventListener('keydown', (e) => {
-      // Prevent developer inspect shortcuts
+      if (isReadOnly || isSubmitting) return;
       if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J')) || (e.ctrlKey && e.key === 'u')) {
         e.preventDefault();
-        triggerImmediateAutoSubmit('Developer tools / inspect shortcut attempted');
+        recordExamViolation('Developer tools / inspect shortcut attempted');
         return false;
       }
       if (e.ctrlKey && (e.key === 't' || e.key === 'n' || e.key === 'w')) {
         e.preventDefault();
-        triggerImmediateAutoSubmit('Unauthorized browser navigation shortcut');
+        recordExamViolation('Unauthorized browser navigation shortcut');
         return false;
       }
     });
 
-    // Detect Tab Switch, Window Blur & Fullscreen Exit -> Immediately Auto-Submit
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        triggerImmediateAutoSubmit('Tab switch or browser minimized');
+      if (document.hidden && proctoringReady && !isReadOnly && !isSubmitting) {
+        recordExamViolation('Tab switch or browser minimized');
       }
     });
 
     window.addEventListener('blur', () => {
-      triggerImmediateAutoSubmit('Browser window focus lost');
+      if (!proctoringReady || isReadOnly || isSubmitting) return;
+      setTimeout(() => {
+        if (!document.hasFocus() && !isReadOnly && !isSubmitting) {
+          recordExamViolation('Browser window focus lost');
+        }
+      }, 200);
     });
 
-    function triggerImmediateAutoSubmit(reason) {
-      if (isSubmitting) return;
-      isSubmitting = true;
+    function recordExamViolation(reason) {
+      if (isSubmitting || isReadOnly || isViolationModalOpen) return;
+      violationCount++;
+      isViolationModalOpen = true;
 
-      // Lock editor immediately
-      if (cmEditor) {
-        cmEditor.setOption('readOnly', true);
+      API.logActivity('tab_switch', `EXAM VIOLATION (${violationCount}/${MAX_VIOLATIONS}): Student ${studentId} during Exam #${examId} (${reason})`).catch(() => {});
+
+      const countEl = document.getElementById('overlay-violation-count');
+      if (countEl) countEl.textContent = violationCount;
+
+      if (violationCount >= MAX_VIOLATIONS) {
+        triggerImmediateAutoSubmit(`${reason} — exceeded ${MAX_VIOLATIONS} violations`);
+      } else {
+        const overlay = document.getElementById('violation-overlay');
+        if (overlay) overlay.classList.add('show');
       }
+    }
 
-      // Log security violation to faculty console
-      API.logActivity('exam_tab_switch', `EXAM AUTO-TERMINATED: Student ${studentId} during Exam #${examId} (${reason})`).catch(() => {});
+    function dismissViolation() {
+      const overlay = document.getElementById('violation-overlay');
+      if (overlay) overlay.classList.remove('show');
+      isViolationModalOpen = false;
+      document.documentElement.requestFullscreen().catch(() => {});
+      if (cmEditor) cmEditor.focus();
+    }
 
-      // Automatically evaluate and submit immediately
+    function triggerImmediateAutoSubmit(reason) {
+      if (isSubmitting || isReadOnly) return;
+      isSubmitting = true;
+      if (cmEditor) cmEditor.setOption('readOnly', true);
+      API.logActivity('tab_switch', `EXAM AUTO-TERMINATED: Student ${studentId} during Exam #${examId} (${reason})`).catch(() => {});
       submitExamFinal(reason);
     }
 
@@ -382,20 +407,34 @@
         const res = await API.startExam(examId);
         if (res.success && res.exam) {
           examData = res.exam;
-          remainingSeconds = res.exam.remaining_seconds || (res.exam.duration_minutes * 60);
+          remainingSeconds = res.exam.remaining_seconds ?? (res.exam.duration_minutes * 60);
 
           document.getElementById('exam-title-badge').textContent = res.exam.title;
           renderQuestionTabs(res.exam.problems);
           selectQuestion(0);
-          startTimer();
 
-          // Auto-save every 30 seconds
-          setInterval(autoSaveExamDraft, 30000);
+          if (res.exam.status === 'submitted' || res.exam.status === 'expired') {
+            isReadOnly = true;
+            if (cmEditor) cmEditor.setOption('readOnly', true);
+            document.getElementById('timer-display').textContent = res.exam.status === 'submitted' ? `SCORE ${res.exam.score}/10` : 'EXPIRED';
+            document.getElementById('autosave-indicator').textContent = res.exam.status === 'submitted' ? '● Read-Only Review' : '● Time Expired';
+            const submitBtn = document.querySelector('.exam-header button');
+            if (submitBtn) {
+              submitBtn.textContent = 'Back to Exams Hub';
+              submitBtn.onclick = () => { window.location.href = 'exams.html'; };
+              submitBtn.style.background = 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)';
+            }
+            return;
+          }
+
+          startTimer();
+          setInterval(autoSaveExamDraft, 25000);
+          setTimeout(() => { proctoringReady = true; }, 2500);
         } else {
-          alert('Failed to initialize exam: ' + (res.detail || 'Error'));
+          document.getElementById('terminal-output-box').textContent = 'Failed to initialize exam: ' + (res.detail || 'Error');
         }
       } catch (err) {
-        alert('Exam startup error: ' + err.message);
+        document.getElementById('terminal-output-box').textContent = 'Exam startup error: ' + err.message;
       }
     }
 
@@ -502,6 +541,16 @@
 
     // ── Direct Submission & Instant Mark Awarding ───────────────
     async function submitExamFinal(forcedReason = null) {
+      if (isReadOnly) {
+        window.location.href = 'exams.html';
+        return;
+      }
+      if (!forcedReason && !confirm('Submit your practical exam now? You will not be able to edit after submitting.')) {
+        return;
+      }
+      if (examData && examData.problems && examData.problems[activeProblemIdx]) {
+        codeMap[examData.problems[activeProblemIdx].id] = cmEditor.getValue();
+      }
       clearInterval(timerInterval);
       isSubmitting = true;
 
@@ -566,10 +615,12 @@
 
           resultsModal.classList.add('show');
         } else {
-          alert('Submission error: ' + (res.detail || 'Failed to submit'));
+          document.getElementById('terminal-output-box').textContent = 'Submission error: ' + (res.detail || 'Failed to submit');
+          isSubmitting = false;
         }
       } catch (err) {
-        alert('Submission failed: ' + err.message);
+        document.getElementById('terminal-output-box').textContent = 'Submission failed: ' + err.message;
+        isSubmitting = false;
       }
     }
 

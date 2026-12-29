@@ -64,12 +64,12 @@
   --xp-gold:       #ffd166;
   --xp-glow:       0 0 16px rgba(255, 209, 102, 0.45);
 
-  /* Text Hierarchy */
+  /* Text Hierarchy (tuned for high readability on dark navy surfaces) */
   --text-primary:   #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted:     #94a3b8;
-  --text-faint:     #64748b;
-  --text-ghost:     #475569;
+  --text-secondary: #dbe4f0;
+  --text-muted:     #aab7ca;
+  --text-faint:     #94a3b8;
+  --text-ghost:     #7e90ab;
   --text-cyan:      #38bdf8;
   --text-emerald:   #34d399;
 
@@ -398,6 +398,24 @@ code, kbd {
   padding: 0 var(--space-xl);
   position: relative;
   z-index: 2;
+}
+
+/* ── High-Readability Scroll Tables ─────────────────────────── */
+.table-scroll-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Smooth modal entrance */
+@keyframes modalFadeIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.modal-overlay.active .modal-box,
+.modal-overlay.show .modal-box {
+  animation: modalFadeIn 0.22s var(--ease-out);
 }
 
 /* ── Custom Cyber Cursor ────────────────────────────────────── */

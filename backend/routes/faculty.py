@@ -103,8 +103,10 @@ def get_faculty_dashboard(db: Session = Depends(get_db)):
     total_subs = len(submissions)
     avg_class_score = round(sum(s.score for s in submissions) / total_subs, 1) if total_subs > 0 else 0.0
 
-    # Count Tab Switch Violations
-    tab_switch_count = db.query(LabActivity).filter(LabActivity.action == "tab_switch").count()
+    # Count Tab Switch Violations (both lab and exam sessions)
+    tab_switch_count = db.query(LabActivity).filter(
+        LabActivity.action.in_(["tab_switch", "exam_tab_switch"])
+    ).count()
 
     # Write-up and Exam Performance
     writeup_sessions = db.query(WriteUpSession).all()
@@ -179,16 +181,11 @@ def get_faculty_dashboard(db: Session = Depends(get_db)):
 
     total_detected_errors = sum(error_counts.values())
     if total_detected_errors == 0:
-        error_distribution = [
-            {"type": "Syntax & Semicolons", "count": 28},
-            {"type": "Logic Test Mismatches", "count": 22},
-            {"type": "Unclosed Braces / Blocks", "count": 14},
-            {"type": "Output Formatting", "count": 12},
-            {"type": "Potentially Hardcoded", "count": 8},
-            {"type": "Pointers & Memory", "count": 6}
-        ]
+        error_distribution = [{"type": k, "count": 0} for k in error_counts.keys()]
     else:
-        error_distribution = [{"type": k, "count": max(1, v)} for k, v in error_counts.items()]
+        error_distribution = [{"type": k, "count": v} for k, v in error_counts.items() if v > 0]
+        if not error_distribution:
+            error_distribution = [{"type": k, "count": 0} for k in error_counts.keys()]
 
     # Struggling Students Identification (< 7.0 avg score)
     struggling_students = []
@@ -245,11 +242,14 @@ def list_students(db: Session = Depends(get_db)):
     for s in students:
         s_subs = db.query(Submission).filter(Submission.student_id == s.user_id).all()
         subs_count = len(s_subs)
+        passed_count = sum(1 for sub in s_subs if sub.status in ("completed", "passed"))
+        completed_ids = {sub.problem_id for sub in s_subs if sub.status in ("completed", "passed")}
         avg_score = round(sum(sub.score for sub in s_subs) / subs_count, 1) if subs_count > 0 else 0.0
+        success_rate = round((passed_count / subs_count) * 100) if subs_count > 0 else 0
 
         student_switches = db.query(LabActivity).filter(
             LabActivity.student_id == s.user_id,
-            LabActivity.action == "tab_switch"
+            LabActivity.action.in_(["tab_switch", "exam_tab_switch"])
         ).count()
 
         results.append({
@@ -262,6 +262,8 @@ def list_students(db: Session = Depends(get_db)):
             "rank": s.rank,
             "streak_days": s.streak_days,
             "submissions_count": subs_count,
+            "completed_count": len(completed_ids),
+            "success_rate": success_rate,
             "average_score": avg_score,
             "tab_switches": student_switches
         })
@@ -281,6 +283,7 @@ def get_student_detail(student_id: str, db: Session = Depends(get_db)):
     sub_list = []
     for sub in submissions:
         prob = db.query(Problem).filter(Problem.id == sub.problem_id).first()
+        analysis = db.query(SubmissionAnalysis).filter(SubmissionAnalysis.submission_id == sub.id).first()
         sub_list.append({
             "id": sub.id,
             "problem_id": sub.problem_id,
@@ -291,7 +294,7 @@ def get_student_detail(student_id: str, db: Session = Depends(get_db)):
             "passed_test_cases": sub.passed_test_cases,
             "total_test_cases": sub.total_test_cases,
             "mode": sub.mode,
-            "risk_score": 0.0,
+            "risk_score": round(analysis.hardcoding_risk_score, 2) if analysis and analysis.hardcoding_risk_score else 0.0,
             "timestamp": sub.timestamp.isoformat() if sub.timestamp else None
         })
 
@@ -443,10 +446,11 @@ def update_problem(problem_id: int, req: CreateProblemManualRequest, db: Session
     p.input_format = req.input_format
     p.output_format = req.output_format
     p.constraints = req.constraints
-    if req.starter_code: p.starter_code = req.starter_code
-    if req.sample_input: p.sample_input = req.sample_input
-    if req.sample_output: p.sample_output = req.sample_output
-    if req.expected_output: p.expected_output = req.expected_output
+    if req.starter_code is not None: p.starter_code = req.starter_code
+    if req.sample_input is not None: p.sample_input = req.sample_input
+    if req.sample_output is not None: p.sample_output = req.sample_output
+    if req.expected_output is not None: p.expected_output = req.expected_output
+    p.requires_input = bool(p.sample_input and p.sample_input.strip())
     p.xp_reward = req.xp_reward
 
     if req.test_cases and len(req.test_cases) > 0:
@@ -470,6 +474,10 @@ def delete_problem(problem_id: int, db: Session = Depends(get_db)):
     if not p:
         raise HTTPException(status_code=404, detail="Problem not found")
 
+    db.query(CodeSimilarityAnalysis).filter(CodeSimilarityAnalysis.problem_id == problem_id).delete()
+    db.query(SubmissionAnalysis).filter(SubmissionAnalysis.problem_id == problem_id).delete()
+    db.query(StudentFeedback).filter(StudentFeedback.problem_id == problem_id).delete()
+    db.query(Submission).filter(Submission.problem_id == problem_id).delete()
     db.query(TestCase).filter(TestCase.problem_id == problem_id).delete()
     db.delete(p)
     db.commit()
@@ -478,6 +486,28 @@ def delete_problem(problem_id: int, db: Session = Depends(get_db)):
 
 
 # ── 3. Writeups & Practical Exams ──────────────────────────────
+
+@router.get("/writeups")
+def list_faculty_writeups(db: Session = Depends(get_db)):
+    items = db.query(WriteUp).order_by(WriteUp.created_at.desc()).all()
+    results = []
+    for w in items:
+        q_ids = json.loads(w.question_ids) if w.question_ids else []
+        submitted_count = db.query(WriteUpSession).filter(WriteUpSession.writeup_id == w.id, WriteUpSession.status == "submitted").count()
+        results.append({
+            "id": w.id,
+            "title": w.title,
+            "description": w.description,
+            "topics": w.topics,
+            "duration_minutes": w.duration_minutes,
+            "question_ids": q_ids,
+            "ai_policy": w.ai_policy,
+            "is_active": w.is_active,
+            "submissions_count": submitted_count,
+            "created_at": w.created_at.isoformat() if w.created_at else None
+        })
+    return {"success": True, "writeups": results}
+
 
 @router.post("/writeups")
 def create_writeup(request: CreateWriteupRequest, db: Session = Depends(get_db)):
@@ -497,6 +527,38 @@ def create_writeup(request: CreateWriteupRequest, db: Session = Depends(get_db))
     return {"success": True, "writeup_id": w.id, "message": "Weekly Write-Up created successfully!"}
 
 
+@router.delete("/writeups/{writeup_id}")
+def delete_writeup(writeup_id: int, db: Session = Depends(get_db)):
+    w = db.query(WriteUp).filter(WriteUp.id == writeup_id).first()
+    if not w:
+        raise HTTPException(status_code=404, detail="Write-up not found")
+    db.query(WriteUpSession).filter(WriteUpSession.writeup_id == writeup_id).delete()
+    db.delete(w)
+    db.commit()
+    return {"success": True, "message": f"Write-up #{writeup_id} deleted."}
+
+
+@router.get("/exams")
+def list_faculty_exams(db: Session = Depends(get_db)):
+    items = db.query(Exam).order_by(Exam.created_at.desc()).all()
+    results = []
+    for e in items:
+        q_ids = json.loads(e.question_ids) if e.question_ids else []
+        submitted_count = db.query(ExamSession).filter(ExamSession.exam_id == e.id, ExamSession.status == "submitted").count()
+        results.append({
+            "id": e.id,
+            "title": e.title,
+            "description": e.description,
+            "topics": e.topics,
+            "duration_minutes": e.duration_minutes,
+            "question_ids": q_ids,
+            "is_active": e.is_active,
+            "submissions_count": submitted_count,
+            "created_at": e.created_at.isoformat() if e.created_at else None
+        })
+    return {"success": True, "exams": results}
+
+
 @router.post("/exams")
 def create_exam(request: CreateExamRequest, db: Session = Depends(get_db)):
     e = Exam(
@@ -512,6 +574,17 @@ def create_exam(request: CreateExamRequest, db: Session = Depends(get_db)):
     db.refresh(e)
 
     return {"success": True, "exam_id": e.id, "message": "Practical Exam created successfully!"}
+
+
+@router.delete("/exams/{exam_id}")
+def delete_exam(exam_id: int, db: Session = Depends(get_db)):
+    e = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not e:
+        raise HTTPException(status_code=404, detail="Exam not found")
+    db.query(ExamSession).filter(ExamSession.exam_id == exam_id).delete()
+    db.delete(e)
+    db.commit()
+    return {"success": True, "message": f"Exam #{exam_id} deleted."}
 
 
 # ── 4. Suspicious Submissions (Anti-Hardcoding Review) ──────────
@@ -622,9 +695,17 @@ def trigger_similarity_scan(problem_id: int, db: Session = Depends(get_db)):
     scanned_pairs = 0
     flagged_count = 0
 
+    # Clear previous unreviewed auto-scan entries for this problem to avoid duplicates
+    db.query(CodeSimilarityAnalysis).filter(
+        CodeSimilarityAnalysis.problem_id == problem_id,
+        CodeSimilarityAnalysis.faculty_reviewed == False
+    ).delete()
+
     # 1. Compare against reference code if available
-    ref_code = prob.starter_code
-    if ref_code and "Write your solution" not in ref_code:
+    ref_code = getattr(prob, "reference_code", None)
+    if not ref_code and prob.starter_code and not any(m in prob.starter_code for m in ["Write your solution", "Write your C solution", "Write your code here"]):
+        ref_code = prob.starter_code
+    if ref_code and ref_code.strip():
         for s in student_list:
             sim = compute_code_similarity_score(s.code, ref_code)
             scanned_pairs += 1
@@ -701,15 +782,16 @@ async def upload_lab_manual(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     import tempfile
+    safe_name = os.path.basename(file.filename or "manual.pdf")
     upload_dir = os.path.join(tempfile.gettempdir(), "lab_manuals")
     os.makedirs(upload_dir, exist_ok=True)
-    file_path = os.path.join(upload_dir, file.filename)
+    file_path = os.path.join(upload_dir, safe_name)
     with open(file_path, "wb") as f:
         f.write(contents)
 
     manual = LabManual(
         faculty_id=faculty_id,
-        file_name=file.filename,
+        file_name=safe_name,
         file_path=file_path,
         processing_status="processing"
     )
@@ -742,17 +824,24 @@ async def upload_lab_manual(
 
         mp = ManualProgram(
             manual_id=manual.id,
-            program_number=item.get("program_number", 1),
-            title=item.get("title", f"Program {item.get('program_number')}"),
+            program_number=item.get("experiment_number") or item.get("program_number", 1),
+            title=item.get("title", f"Program {item.get('experiment_number') or item.get('program_number', 1)}"),
             problem_statement=item.get("problem_statement", ""),
+            objective=item.get("objective"),
+            input_description=item.get("input_description"),
+            output_description=item.get("output_description"),
             topic=topic_name,
-            input_format=item.get("input_format"),
-            output_format=item.get("output_format"),
+            input_format=item.get("input_format") or item.get("input_description"),
+            output_format=item.get("output_format") or item.get("output_description"),
             constraints=item.get("constraints"),
-            sample_input=item.get("sample_input"),
-            sample_output=item.get("sample_output"),
+            sample_input=item.get("sample_input") or ((item.get("test_cases") or [{}])[0].get("input") if item.get("test_cases") else None),
+            sample_output=item.get("sample_output") or item.get("expected_output") or ((item.get("test_cases") or [{}])[0].get("expected_output") if item.get("test_cases") else None),
+            expected_output=item.get("expected_output") or item.get("sample_output"),
+            test_cases=json.dumps(item.get("test_cases") or []),
+            additional_requirements=item.get("additional_requirements"),
+            validation_report=json.dumps(item.get("validation_report") or {}),
             reference_code=item.get("reference_code"),
-            extraction_confidence=float(item.get("confidence", 0.9)),
+            extraction_confidence=float(item.get("extraction_confidence") or item.get("confidence", 0.9)),
             faculty_verified=False,
             published=False
         )
@@ -828,6 +917,10 @@ def get_manual_programs(manual_id: int, db: Session = Depends(get_db)):
                 "constraints": p.constraints,
                 "sample_input": p.sample_input,
                 "sample_output": p.sample_output,
+                "expected_output": p.expected_output,
+                "objective": p.objective,
+                "test_cases": json.loads(p.test_cases) if p.test_cases else [],
+                "validation_report": json.loads(p.validation_report) if p.validation_report else {},
                 "reference_code": p.reference_code,
                 "confidence": round(p.extraction_confidence, 2),
                 "faculty_verified": p.faculty_verified,
@@ -871,18 +964,22 @@ def approve_and_publish_program(program_id: int, db: Session = Depends(get_db)):
 
     existing_problem = db.query(Problem).filter(Problem.title == mp.title).first()
     if not existing_problem:
-        starter_code = mp.reference_code or f'#include <stdio.h>\n\nint main() {{\n    // {mp.title}\n    return 0;\n}}\n'
-        expected_out = mp.sample_output or "Output"
+        starter_code = f'#include <stdio.h>\n\nint main() {{\n    // Problem: {mp.title}\n    // Write your C solution here\n    \n    return 0;\n}}\n'
+        expected_out = mp.expected_output or mp.sample_output or "Output"
 
         new_p = Problem(
             title=mp.title,
             description=mp.problem_statement,
             difficulty="easy" if "easy" in mp.topic.lower() or mp.program_number <= 3 else "medium",
             concepts=json.dumps([mp.topic, "Lab Manual"]),
+            input_format=mp.input_format or mp.input_description,
+            output_format=mp.output_format or mp.output_description,
+            constraints=mp.constraints,
             starter_code=starter_code,
+            reference_code=mp.reference_code,
             expected_output=expected_out,
             sample_input=mp.sample_input,
-            sample_output=mp.sample_output,
+            sample_output=mp.sample_output or expected_out,
             xp_reward=120,
             hints=json.dumps(["Follow standard C syntax", f"Concept: {mp.topic}"]),
             progressive_hints=json.dumps([
@@ -897,13 +994,23 @@ def approve_and_publish_program(program_id: int, db: Session = Depends(get_db)):
         db.add(new_p)
         db.flush()
 
-        tc = TestCase(
-            problem_id=new_p.id,
-            input_data=mp.sample_input or "",
-            expected_output=expected_out,
-            is_hidden=False
-        )
-        db.add(tc)
+        stored_tcs = json.loads(mp.test_cases) if mp.test_cases else []
+        if stored_tcs:
+            for idx, tci in enumerate(stored_tcs):
+                db.add(TestCase(
+                    problem_id=new_p.id,
+                    input_data=tci.get("input", ""),
+                    expected_output=tci.get("expected_output", tci.get("expected", expected_out)),
+                    is_hidden=(idx > 0)
+                ))
+        else:
+            tc = TestCase(
+                problem_id=new_p.id,
+                input_data=mp.sample_input or "",
+                expected_output=expected_out,
+                is_hidden=False
+            )
+            db.add(tc)
 
     db.commit()
 
@@ -923,17 +1030,21 @@ def publish_all_programs(manual_id: int, db: Session = Depends(get_db)):
 
         existing = db.query(Problem).filter(Problem.title == mp.title).first()
         if not existing:
-            starter = mp.reference_code or f'#include <stdio.h>\n\nint main() {{\n    // {mp.title}\n    return 0;\n}}\n'
-            exp_out = mp.sample_output or "Output"
+            starter = f'#include <stdio.h>\n\nint main() {{\n    // Problem: {mp.title}\n    // Write your C solution here\n    \n    return 0;\n}}\n'
+            exp_out = mp.expected_output or mp.sample_output or "Output"
             p = Problem(
                 title=mp.title,
                 description=mp.problem_statement,
                 difficulty="medium",
                 concepts=json.dumps([mp.topic, "Lab Manual"]),
+                input_format=mp.input_format or mp.input_description,
+                output_format=mp.output_format or mp.output_description,
+                constraints=mp.constraints,
                 starter_code=starter,
+                reference_code=mp.reference_code,
                 expected_output=exp_out,
                 sample_input=mp.sample_input,
-                sample_output=mp.sample_output,
+                sample_output=mp.sample_output or exp_out,
                 xp_reward=120,
                 hints=json.dumps([f"Topic: {mp.topic}"]),
                 progressive_hints=json.dumps([{"tier": 1, "title": "Topic", "text": mp.topic}]),
@@ -943,7 +1054,17 @@ def publish_all_programs(manual_id: int, db: Session = Depends(get_db)):
             db.add(p)
             db.flush()
 
-            db.add(TestCase(problem_id=p.id, input_data=mp.sample_input or "", expected_output=exp_out, is_hidden=False))
+            stored_tcs = json.loads(mp.test_cases) if mp.test_cases else []
+            if stored_tcs:
+                for idx, tci in enumerate(stored_tcs):
+                    db.add(TestCase(
+                        problem_id=p.id,
+                        input_data=tci.get("input", ""),
+                        expected_output=tci.get("expected_output", tci.get("expected", exp_out)),
+                        is_hidden=(idx > 0)
+                    ))
+            else:
+                db.add(TestCase(problem_id=p.id, input_data=mp.sample_input or "", expected_output=exp_out, is_hidden=False))
             published_count += 1
 
     db.commit()

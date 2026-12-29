@@ -14,10 +14,36 @@ import re
 from groq import Groq
 from dotenv import load_dotenv
 
-load_dotenv()
+# Load .env from both project root and backend/ directory regardless of CWD
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_ROOT_DIR = os.path.dirname(_BACKEND_DIR)
+load_dotenv(os.path.join(_ROOT_DIR, ".env"))
+load_dotenv(os.path.join(_BACKEND_DIR, ".env"), override=False)
 
-_api_key = os.getenv("GROQ_API_KEY")
-_client = Groq(api_key=_api_key) if _api_key else None
+_api_key = (os.getenv("GROQ_API_KEY") or "").strip()
+_client = Groq(api_key=_api_key, timeout=10.0, max_retries=0) if _api_key and "your_groq_api_key" not in _api_key else None
+
+
+def get_groq_client():
+    """Returns a live Groq client using the configured GROQ_API_KEY, or None."""
+    global _api_key, _client
+    key = (os.getenv("GROQ_API_KEY") or "").strip()
+    if not key or "your_groq_api_key" in key:
+        _client = None
+        return None
+    if _client is None or key != _api_key:
+        _api_key = key
+        _client = Groq(api_key=_api_key, timeout=10.0, max_retries=0)
+    return _client
+
+
+def is_groq_configured() -> bool:
+    return get_groq_client() is not None
+
+
+def _is_connection_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(k in msg for k in ["connection", "timed out", "timeout", "name or service", "nodename", "getaddrinfo", "network", "unreachable"])
 
 
 def format_code_with_line_numbers(code: str) -> str:
@@ -210,13 +236,9 @@ Return ONLY valid JSON in this exact structure:
 GROQ_MODELS = [
     "llama-3.3-70b-versatile",
     "llama-3.1-8b-instant",
-    "llama3-70b-8192",
-    "llama3-8b-8192",
-    "mixtral-8x7b-32768",
-    "gemma2-9b-it",
-    "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b"
+    "openai/gpt-oss-20b",
+    "qwen/qwen3-32b",
 ]
 
 
@@ -292,7 +314,8 @@ def analyze_compiler_error(student_code: str, compiler_error: str, line_number: 
         "concept": "C Statement Termination & Delimiters"
     }
 
-    if not _client:
+    client = get_groq_client()
+    if not client:
         return fallback
 
     numbered_code = format_code_with_line_numbers(student_code)
@@ -307,7 +330,7 @@ def analyze_compiler_error(student_code: str, compiler_error: str, line_number: 
 
     for model_name in GROQ_MODELS:
         try:
-            response = _client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
@@ -358,11 +381,15 @@ def analyze_compiler_error(student_code: str, compiler_error: str, line_number: 
                 "hint": parsed.get("hint", "; ".join(how_list)),
                 "errors": errors_list,
                 "remember_tip": parsed.get("remember_tip", fallback["remember_tip"]),
-                "concept": parsed.get("concept", fallback["concept"])
+                "concept": parsed.get("concept", fallback["concept"]),
+                "source": f"groq:{model_name}"
             }
-        except Exception:
+        except Exception as exc:
+            if _is_connection_error(exc):
+                break
             continue
 
+    fallback["source"] = "heuristic"
     return fallback
 
 
@@ -414,7 +441,9 @@ def analyze_test_failure(student_code: str, problem_title: str, problem_descript
         "concept": "Logic & Output Verification"
     }
 
-    if not _client:
+    client = get_groq_client()
+    if not client:
+        fallback["source"] = "heuristic"
         return fallback
 
     numbered_code = format_code_with_line_numbers(student_code)
@@ -429,7 +458,7 @@ def analyze_test_failure(student_code: str, problem_title: str, problem_descript
 
     for model_name in GROQ_MODELS:
         try:
-            response = _client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.2,
@@ -465,11 +494,15 @@ def analyze_test_failure(student_code: str, problem_title: str, problem_descript
                 "how_to_fix": how_list,
                 "hint": parsed.get("hint", "; ".join(how_list)),
                 "remember_tip": parsed.get("remember_tip", fallback["remember_tip"]),
-                "concept": parsed.get("concept", fallback["concept"])
+                "concept": parsed.get("concept", fallback["concept"]),
+                "source": f"groq:{model_name}"
             }
-        except Exception:
+        except Exception as exc:
+            if _is_connection_error(exc):
+                break
             continue
 
+    fallback["source"] = "heuristic"
     return fallback
 
 
@@ -515,7 +548,8 @@ def analyze_solution_semantics(student_code: str, problem_title: str, problem_de
         "creative_summary": ""
     }
 
-    if not _client:
+    client = get_groq_client()
+    if not client:
         return fallback
 
     numbered_code = format_code_with_line_numbers(student_code)
@@ -530,7 +564,7 @@ def analyze_solution_semantics(student_code: str, problem_title: str, problem_de
 
     for model_name in GROQ_MODELS:
         try:
-            response = _client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.2,
@@ -546,11 +580,13 @@ def analyze_solution_semantics(student_code: str, problem_title: str, problem_de
             return {
                 "classification": parsed.get("classification", fallback["classification"]),
                 "confidence": float(parsed.get("confidence", fallback["confidence"])),
-                "reasoning": parsed.get("reason", fallback["reasoning"]),
+                "reasoning": parsed.get("reasoning") or parsed.get("reason") or fallback["reasoning"],
                 "is_creative_approach": bool(parsed.get("is_creative_approach", False)),
                 "creative_summary": parsed.get("creative_summary", "")
             }
-        except Exception:
+        except Exception as exc:
+            if _is_connection_error(exc):
+                break
             continue
 
     return fallback

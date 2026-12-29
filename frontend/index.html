@@ -324,15 +324,15 @@
       <div class="telemetry-ticker anim-init anim-fade-up anim-delay-4 corner-brackets">
         <div class="telemetry-item">
           <span class="telemetry-label">SYSTEM CORE</span>
-          <span class="telemetry-val" style="color: var(--neon-emerald);">ONLINE (GCC/MinGW)</span>
+          <span class="telemetry-val" id="ticker-gcc" style="color: var(--neon-emerald);">CHECKING GCC...</span>
         </div>
         <div class="telemetry-item">
           <span class="telemetry-label">AI TUTOR ENGINE</span>
-          <span class="telemetry-val" style="color: var(--neon-cyan);">ACTIVE (GROQ)</span>
+          <span class="telemetry-val" id="ticker-ai" style="color: var(--neon-cyan);">CHECKING AI...</span>
         </div>
         <div class="telemetry-item">
           <span class="telemetry-label">LAB PROBLEMS</span>
-          <span class="telemetry-val" style="color: var(--xp-gold);">25 EXERCISES</span>
+          <span class="telemetry-val" id="ticker-problems" style="color: var(--xp-gold);">-- EXERCISES</span>
         </div>
       </div>
     </div>
@@ -427,6 +427,24 @@
       // Scroll animations
       Animations.initScrollReveal();
       Animations.initTiltCards();
+
+      // Live real-time system health status
+      fetch('/api/health').then(r => r.json()).then(h => {
+        const gccEl = document.getElementById('ticker-gcc');
+        const aiEl = document.getElementById('ticker-ai');
+        const probEl = document.getElementById('ticker-problems');
+        if (gccEl) {
+          gccEl.textContent = h.gcc_available ? 'ONLINE (GCC)' : 'OFFLINE (NO GCC)';
+          gccEl.style.color = h.gcc_available ? 'var(--neon-emerald)' : '#f87171';
+        }
+        if (aiEl) {
+          aiEl.textContent = h.groq_configured ? 'ACTIVE (GROQ)' : 'FALLBACK MODE';
+          aiEl.style.color = h.groq_configured ? 'var(--neon-cyan)' : '#fbbf24';
+        }
+        if (probEl) {
+          probEl.textContent = `${h.active_problems || 0} EXERCISES`;
+        }
+      }).catch(() => {});
     });
 
     window.addEventListener('beforeunload', () => {

@@ -140,15 +140,27 @@
           <input class="login-input" type="text" id="input-user-id" placeholder="e.g. STU2024001" autocomplete="username" required value="STU2024001" />
         </div>
 
-        <div class="input-group" style="margin-bottom: 28px;">
+        <div class="input-group" style="margin-bottom: 20px;">
           <label class="input-label" for="input-password">Password</label>
-          <input class="login-input" type="password" id="input-password" placeholder="••••••••" autocomplete="current-password" required value="password123" />
+          <div style="position: relative;">
+            <input class="login-input" type="password" id="input-password" placeholder="••••••••" autocomplete="current-password" required value="password123" style="padding-right: 48px;" />
+            <button type="button" id="toggle-pw-btn" onclick="togglePasswordVisibility()" title="Show/Hide Password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: 13px; font-weight: 700;">SHOW</button>
+          </div>
         </div>
 
         <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-login" style="width: 100%;" data-magnetic>
           <span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">SIGN IN →</span>
         </button>
       </form>
+
+      <div style="margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle);">
+        <div style="font-size: 10px; font-family: var(--font-display); font-weight: 700; color: var(--text-ghost); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; text-align: center;">Quick Demo Profiles</div>
+        <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+          <button type="button" onclick="quickFillLogin('STU2024001', 'student')" class="btn btn-secondary btn-sm" style="padding: 6px 10px; font-size: 11px;">Student 1</button>
+          <button type="button" onclick="quickFillLogin('STU2024002', 'student')" class="btn btn-secondary btn-sm" style="padding: 6px 10px; font-size: 11px;">Student 2</button>
+          <button type="button" onclick="quickFillLogin('FAC2024001', 'faculty')" class="btn btn-secondary btn-sm" style="padding: 6px 10px; font-size: 11px;">Faculty</button>
+        </div>
+      </div>
 
       <div style="text-align: center; margin-top: 24px; font-size: 11px; color: var(--text-ghost); font-family: var(--font-mono);">
         SECURE CLOUD SYNC · ALL LAB PROGRESS SAVED
@@ -169,6 +181,22 @@
     const inputUserId = document.getElementById('input-user-id');
     const form = document.getElementById('terminal-login-form');
     const submitBtn = document.getElementById('btn-submit-login');
+
+    function togglePasswordVisibility() {
+      const pw = document.getElementById('input-password');
+      const btn = document.getElementById('toggle-pw-btn');
+      if (!pw) return;
+      const show = pw.type === 'password';
+      pw.type = show ? 'text' : 'password';
+      if (btn) btn.textContent = show ? 'HIDE' : 'SHOW';
+    }
+
+    function quickFillLogin(id, role) {
+      const targetBtn = document.querySelector(`.role-btn[data-role="${role}"]`);
+      if (targetBtn) targetBtn.click();
+      inputUserId.value = id;
+      inputUserId.focus();
+    }
 
     roleButtons.forEach(btn => {
       btn.addEventListener('click', () => {
@@ -201,19 +229,28 @@
       const userId = inputUserId.value.trim() || (selectedRole === 'faculty' ? 'FAC2024001' : 'STU2024001');
 
       try {
-        await API.login(userId, selectedRole);
+        const res = await API.login(userId, selectedRole);
+        if (!res || !res.success) {
+          throw new Error((res && res.detail) || 'Authentication failed.');
+        }
+
+        const effectiveRole = res.role || selectedRole;
+        if (effectiveRole === 'faculty') {
+          window.location.href = 'faculty/dashboard.html';
+        } else {
+          window.location.href = 'student/dashboard.html';
+        }
       } catch (err) {
-        console.log('Login API fallback local storage set');
-        localStorage.setItem('codeverse_user_id', userId);
-        localStorage.setItem('codeverse_role', selectedRole);
-      }
-
-      await new Promise(r => setTimeout(r, 600));
-
-      if (selectedRole === 'faculty') {
-        window.location.href = 'faculty/dashboard.html';
-      } else {
-        window.location.href = 'student/dashboard.html';
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">SIGN IN →</span>';
+        let errBox = document.getElementById('login-error-box');
+        if (!errBox) {
+          errBox = document.createElement('div');
+          errBox.id = 'login-error-box';
+          errBox.style.cssText = 'margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:12px;font-weight:600;';
+          form.appendChild(errBox);
+        }
+        errBox.textContent = 'Login failed: ' + (err.message || 'Unable to reach backend server.');
       }
     });
   </script>

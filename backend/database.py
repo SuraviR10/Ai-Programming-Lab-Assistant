@@ -15,7 +15,10 @@ from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
-load_dotenv()
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_BACKEND_DIR)
+load_dotenv(os.path.join(_ROOT_DIR, ".env"))
+load_dotenv(os.path.join(_BACKEND_DIR, ".env"), override=False)
 
 
 # ── Database Connection Setup (Supabase PostgreSQL + SQLite Fallback) ────────
@@ -96,10 +99,10 @@ class User(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     # Student attributes
-    current_xp = Column(Integer, default=2840)
-    level = Column(Integer, default=8)
-    rank = Column(String(64), default="Code Architect")
-    streak_days = Column(Integer, default=5)
+    current_xp = Column(Integer, default=0)
+    level = Column(Integer, default=1)
+    rank = Column(String(64), default="Novice Coder")
+    streak_days = Column(Integer, default=1)
     section = Column(String(16), default="A")
 
 
@@ -117,6 +120,7 @@ class Problem(Base):
     sample_input = Column(Text, nullable=True)
     sample_output = Column(Text, nullable=True)
     starter_code = Column(Text, nullable=False)
+    reference_code = Column(Text, nullable=True)
     expected_output = Column(Text, nullable=False)
     xp_reward = Column(Integer, default=100)
     hints = Column(Text, default="[]") # JSON list of hints
@@ -181,6 +185,7 @@ class WriteUpSession(Base):
     start_time = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     duration_minutes = Column(Integer, default=30)
     saved_code = Column(Text, default="{}") # JSON {problem_id: code}
+    analysis_data = Column(Text, default="{}") # JSON {problem_id: {algo, time, space, edge}}
     status = Column(String(32), default="active") # active, submitted, expired
     score = Column(Float, default=0.0)
     submitted_at = Column(DateTime, nullable=True)
@@ -807,7 +812,7 @@ SAMPLE_MANUAL_PROGRAMS = [
             {"input": "1 -5 6", "expected_output": "Real and Distinct: Root1 = 3.00, Root2 = 2.00"},
             {"input": "1 -4 4", "expected_output": "Real and Equal: Root = 2.00"}
         ],
-        "reference_code": '#include <stdio.h>\n#include <math.h>\n\nint main() {\n    double a, b, c;\n    if (scanf("%lf %lf %lf", &a, &c, &c) == 3) {\n        double d = b*b - 4*a*c;\n        if (d > 0) printf("Real and Distinct\\n");\n        else if (d == 0) printf("Real and Equal\\n");\n        else printf("Complex Roots\\n");\n    }\n    return 0;\n}\n',
+        "reference_code": '#include <stdio.h>\n#include <math.h>\n\nint main() {\n    double a, b, c;\n    if (scanf("%lf %lf %lf", &a, &b, &c) == 3) {\n        double d = b*b - 4*a*c;\n        if (d > 0) printf("Real and Distinct\\n");\n        else if (d == 0) printf("Real and Equal\\n");\n        else printf("Complex Roots\\n");\n    }\n    return 0;\n}\n',
         "faculty_verified": True,
         "published": True
     },
@@ -872,6 +877,8 @@ def init_db_and_seed():
         migrations = [
             ("problems", "requires_input", "BOOLEAN DEFAULT TRUE" if not is_sqlite else "BOOLEAN DEFAULT 1"),
             ("problems", "allows_fixed_output", "BOOLEAN DEFAULT FALSE" if not is_sqlite else "BOOLEAN DEFAULT 0"),
+            ("problems", "reference_code", "TEXT"),
+            ("writeup_sessions", "analysis_data", "TEXT DEFAULT '{}'"),
             ("manual_programs", "objective", "TEXT"),
             ("manual_programs", "input_description", "TEXT"),
             ("manual_programs", "output_description", "TEXT"),
@@ -915,13 +922,15 @@ def init_db_and_seed():
                 req_input = p_id != 1
                 allows_fixed = p_id == 1
 
+                boilerplate = f'#include <stdio.h>\n\nint main() {{\n    // Problem: {p_data["title"]}\n    // Write your C solution here\n    \n    return 0;\n}}\n'
                 p = Problem(
                     id=p_id,
                     title=p_data["title"],
                     description=p_data["description"],
                     difficulty=p_data["difficulty"],
                     concepts=json.dumps(p_data["concepts"]),
-                    starter_code=p_data["starter_code"],
+                    starter_code=boilerplate,
+                    reference_code=p_data["starter_code"],
                     expected_output=p_data["expected_output"],
                     sample_input=p_data.get("sample_input"),
                     sample_output=p_data.get("sample_output"),

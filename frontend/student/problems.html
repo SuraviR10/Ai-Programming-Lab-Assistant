@@ -60,17 +60,18 @@
         <p style="font-size: var(--text-sm); color: var(--text-faint);">Select a C programming problem to practice and solve.</p>
       </div>
       <div style="display: flex; gap: 16px; font-family: var(--font-mono); font-size: var(--text-xs);">
-        <div><strong id="count-completed" style="color: var(--neon-emerald); font-size: 16px;">18</strong> <span style="color: var(--text-ghost);">COMPLETED</span></div>
-        <div><strong id="count-pending" style="color: var(--xp-gold); font-size: 16px;">7</strong> <span style="color: var(--text-ghost);">AVAILABLE</span></div>
+        <div><strong id="count-completed" style="color: var(--neon-emerald); font-size: 16px;">0</strong> <span style="color: var(--text-ghost);">COMPLETED</span></div>
+        <div><strong id="count-pending" style="color: var(--xp-gold); font-size: 16px;">0</strong> <span style="color: var(--text-ghost);">AVAILABLE</span></div>
       </div>
     </div>
 
     <!-- Filters Bar -->
-    <div class="filters-bar anim-init anim-fade-up anim-delay-1">
+    <div class="filters-bar anim-init anim-fade-up anim-delay-1" style="align-items: center;">
+      <input type="text" id="problem-search" placeholder="Search problems or concepts..." style="background: var(--bg-deepest); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: #fff; padding: 8px 14px; font-size: 12px; outline: none; min-width: 220px;" oninput="applyProblemFilters()" />
       <button class="filter-btn active" data-filter="all">ALL PROBLEMS</button>
-      <button class="filter-btn" data-filter="easy">EASY (+100 Points)</button>
-      <button class="filter-btn" data-filter="medium">MEDIUM (+120 Points)</button>
-      <button class="filter-btn" data-filter="hard">HARD (+150 Points)</button>
+      <button class="filter-btn" data-filter="easy">EASY</button>
+      <button class="filter-btn" data-filter="medium">MEDIUM</button>
+      <button class="filter-btn" data-filter="hard">HARD</button>
       <span style="width: 1px; height: 28px; background: var(--border-subtle); margin: 0 4px;"></span>
       <button class="filter-btn" data-filter="completed">COMPLETED</button>
       <button class="filter-btn" data-filter="attempted">IN PROGRESS</button>
@@ -110,32 +111,44 @@
   <script>
     let pendingLaunchUrl = '';
     let loadedProblems = [];
+    let currentFilter = 'all';
+
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    async function loadProblemsLive() {
+      const grid = document.getElementById('missions-grid');
+      try {
+        const res = await API.getProblems();
+        if (res && res.success && Array.isArray(res.problems)) {
+          loadedProblems = res.problems;
+        } else {
+          loadedProblems = [];
+        }
+      } catch (e) {
+        console.error('Failed to load problems from API', e);
+        grid.innerHTML = `<div style="color: #f87171; padding: 24px; grid-column: 1 / -1;">Unable to load live problem bank (${esc(e.message)}). <button onclick="loadProblemsLive()" class="btn btn-secondary btn-sm" style="margin-left: 8px;">Retry</button></div>`;
+        return;
+      }
+
+      const completed = loadedProblems.filter(p => p.status === 'completed' || p.status === 'passed').length;
+      const pending = loadedProblems.length - completed;
+      const cEl = document.getElementById('count-completed');
+      const pEl = document.getElementById('count-pending');
+      if (cEl) cEl.textContent = completed;
+      if (pEl) pEl.textContent = pending;
+
+      applyProblemFilters();
+    }
 
     App.init({
       role: 'student',
       activeNav: 'problems',
       onReady: async () => {
-        try {
-          const res = await API.getProblems();
-          if (res.success && res.problems) {
-            loadedProblems = res.problems;
-          } else {
-            loadedProblems = MockData.problems;
-          }
-        } catch (e) {
-          console.warn('API error, falling back to mock problems', e);
-          loadedProblems = MockData.problems;
-        }
-
-        const completed = loadedProblems.filter(p => p.status === 'completed').length;
-        const pending = loadedProblems.length - completed;
-        const cEl = document.getElementById('count-completed');
-        const pEl = document.getElementById('count-pending');
-        if (cEl) cEl.textContent = completed;
-        if (pEl) pEl.textContent = pending;
-
-        renderMissions(loadedProblems);
         initFilters();
+        await loadProblemsLive();
+        setInterval(loadProblemsLive, 15000);
       }
     });
 
@@ -143,31 +156,37 @@
       const grid = document.getElementById('missions-grid');
       grid.innerHTML = '';
 
+      if (!list || list.length === 0) {
+        grid.innerHTML = '<div style="color: var(--text-ghost); padding: 28px; grid-column: 1 / -1; text-align: center;">No problems match the current filter.</div>';
+        return;
+      }
+
       list.forEach((p, i) => {
         const card = document.createElement('div');
         card.className = 'mission-card tilt-card';
         card.setAttribute('data-reveal', '');
-        card.style.animationDelay = `${i * 0.04}s`;
+        card.style.animationDelay = `${i * 0.03}s`;
         card.onclick = () => launchMission(p);
 
-        const xp = p.xp_reward || p.xpReward || (p.difficulty === 'hard' ? 150 : (p.difficulty === 'medium' ? 120 : 100));
+        const xp = p.xp_reward || 100;
+        const isDone = p.status === 'completed' || p.status === 'passed';
 
         card.innerHTML = `
           <div class="mission-number">${String(p.id).padStart(2, '0')}</div>
           <div class="mission-header">
-            <span class="difficulty-badge difficulty-${p.difficulty}">${p.difficulty.toUpperCase()}</span>
+            <span class="difficulty-badge difficulty-${esc(p.difficulty)}">${esc((p.difficulty || 'medium').toUpperCase())}</span>
             <span class="mission-xp-badge">★ +${xp} Points</span>
           </div>
-          <div class="mission-title">${p.title}</div>
+          <div class="mission-title">${esc(p.title)}</div>
           <div class="mission-concepts">
-            ${(p.concepts || []).map(c => `<span class="concept-tag">${c}</span>`).join('')}
+            ${(p.concepts || []).map(c => `<span class="concept-tag">${esc(c)}</span>`).join('')}
           </div>
           <div class="mission-footer">
-            <div style="font-family: var(--font-mono); font-size: 12px; color: ${p.status === 'completed' ? 'var(--neon-emerald)' : 'var(--text-ghost)'};">
-              ${p.status === 'completed' ? '✓ COMPLETED' : (p.status === 'attempted' ? '◌ IN PROGRESS' : '○ NOT STARTED')}
+            <div style="font-family: var(--font-mono); font-size: 12px; color: ${isDone ? 'var(--neon-emerald)' : 'var(--text-ghost)'};">
+              ${isDone ? '✓ COMPLETED' : (p.status === 'attempted' ? `◌ IN PROGRESS (${p.best_score || 0}/10)` : '○ NOT STARTED')}
             </div>
             <div class="mission-cta">
-              START PROBLEM →
+              ${isDone ? 'REVIEW →' : 'START PROBLEM →'}
             </div>
           </div>
         `;
@@ -181,22 +200,34 @@
       if (typeof CyberCursor !== 'undefined') CyberCursor.attachCursorEvents();
     }
 
+    function applyProblemFilters() {
+      const q = (document.getElementById('problem-search')?.value || '').trim().toLowerCase();
+      let filtered = loadedProblems;
+
+      if (['easy', 'medium', 'hard'].includes(currentFilter)) {
+        filtered = filtered.filter(p => p.difficulty === currentFilter);
+      } else if (['completed', 'attempted', 'pending'].includes(currentFilter)) {
+        filtered = filtered.filter(p => p.status === currentFilter);
+      }
+
+      if (q) {
+        filtered = filtered.filter(p =>
+          (p.title || '').toLowerCase().includes(q) ||
+          (p.description || '').toLowerCase().includes(q) ||
+          (p.concepts || []).some(c => String(c).toLowerCase().includes(q))
+        );
+      }
+
+      renderMissions(filtered);
+    }
+
     function initFilters() {
       document.querySelectorAll('.filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
           btn.classList.add('active');
-
-          const filter = btn.dataset.filter;
-          let filtered = loadedProblems;
-
-          if (['easy', 'medium', 'hard'].includes(filter)) {
-            filtered = filtered.filter(p => p.difficulty === filter);
-          } else if (['completed', 'attempted', 'pending'].includes(filter)) {
-            filtered = filtered.filter(p => p.status === filter);
-          }
-
-          renderMissions(filtered);
+          currentFilter = btn.dataset.filter;
+          applyProblemFilters();
         });
       });
     }
@@ -218,18 +249,13 @@
       modal.classList.add('active');
 
       setTimeout(() => {
-        fillEl.style.width = '60%';
-        telemetryEl.textContent = 'LOADING PROBLEM DETAILS & TEST CASES...';
-      }, 300);
-
-      setTimeout(() => {
         fillEl.style.width = '100%';
         telemetryEl.textContent = 'PROBLEM READY. OPENING LAB...';
-      }, 700);
+      }, 150);
 
       setTimeout(() => {
         window.location.href = pendingLaunchUrl;
-      }, 1000);
+      }, 360);
     }
 
 
