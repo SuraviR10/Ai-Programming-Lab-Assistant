@@ -419,11 +419,16 @@
           statusEl.textContent = res.test_passed === false ? 'OUTPUT MISMATCH' : 'SUCCESSFUL EXECUTION';
           statusEl.style.color = res.test_passed === false ? '#fbbf24' : '#10b981';
           let outText = res.output || '[No output produced]';
+          if (Array.isArray(res.warnings) && res.warnings.length) {
+            outText += '\n\n⚠️ Compiler Warnings:\n' + res.warnings.map(w => `  • Line ${w.line || '?'}: ${w.message}`).join('\n');
+          }
           if (res.ai_feedback && !res.ai_feedback.ai_disabled) {
-            outText += `\n\n💡 AI Hint: ${res.ai_feedback.explanation || ''}`;
+            outText += `\n\n💡 Guidance: ${res.ai_feedback.explanation || ''}`;
             if (Array.isArray(res.ai_feedback.how_to_fix) && res.ai_feedback.how_to_fix.length) {
               outText += '\n' + res.ai_feedback.how_to_fix.map((s, i) => `  ${i+1}. ${s}`).join('\n');
             }
+          } else if (res.warning_feedback && !res.warning_feedback.ai_disabled) {
+            outText += `\n\n💡 Warning Hint: ${res.warning_feedback.explanation || ''}`;
           }
           termBox.textContent = outText;
         } else {

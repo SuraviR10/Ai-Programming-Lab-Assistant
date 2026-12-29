@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from database import get_db, Problem, TestCase, Submission, User, StudentFeedback, LabActivity
 from services.gcc_service import compile_and_run
-from services.groq_service import analyze_compiler_error, analyze_test_failure
+from services.groq_service import analyze_compiler_error, analyze_test_failure, explain_warnings
 
 router = APIRouter(tags=["compiler_and_submissions"])
 
@@ -85,9 +85,10 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
         }
 
     result = compile_and_run(request.code, input_data=input_data)
+    warnings = result.get("warnings") or []
 
     if not result["success"]:
-        # Compilation or execution failed — call Groq AI with complete code context
+        # Compilation or execution failed — call analyzer with complete code & structured GCC errors/warnings
         compiler_error = result["compiler_error"]
         line_number = result.get("line")
 
@@ -103,13 +104,17 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
             student_code=request.code,
             compiler_error=compiler_error,
             line_number=line_number,
-            mode=request.mode
+            mode=request.mode,
+            parsed_errors=result.get("errors"),
+            parsed_warnings=warnings
         )
 
         return {
             "success": False,
             "compiler_error": compiler_error,
             "line": line_number,
+            "errors": result.get("errors") or [],
+            "warnings": warnings,
             "ai_feedback": ai_feedback,
             "execution_time_ms": result.get("execution_time_ms", 0)
         }
@@ -138,7 +143,7 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
         is_match = (_normalize_str(actual) == _normalize_str(expected))
 
         if not is_match:
-            # Test case output mismatch — call Groq with complete student code to diagnose logical flaw
+            # Test case output mismatch — diagnose logical flaw with warnings context
             ai_feedback = analyze_test_failure(
                 student_code=request.code,
                 problem_title=problem.title,
@@ -148,31 +153,45 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
                     "expected": expected,
                     "actual": actual
                 }],
-                mode=request.mode
+                mode=request.mode,
+                warnings=warnings
             )
 
             return {
                 "success": True,
                 "output": result["output"],
+                "warnings": warnings,
                 "test_passed": False,
                 "ai_feedback": ai_feedback,
                 "execution_time_ms": result["execution_time_ms"]
             }
 
-        # Everything is correct — return output directly without Groq call!
-        return {
+        # Everything matched — still surface important compiler warnings if present (no Groq call!)
+        resp = {
             "success": True,
             "output": result["output"],
+            "warnings": warnings,
             "test_passed": True,
             "execution_time_ms": result["execution_time_ms"]
         }
+        if request.mode != "exam" and warnings:
+            wf = explain_warnings(request.code, warnings)
+            if wf:
+                resp["warning_feedback"] = wf
+        return resp
 
     # Clean execution with no specific problem expected output — direct bypass, no Groq
-    return {
+    resp = {
         "success": True,
         "output": result["output"],
+        "warnings": warnings,
         "execution_time_ms": result["execution_time_ms"]
     }
+    if request.mode != "exam" and warnings:
+        wf = explain_warnings(request.code, warnings)
+        if wf:
+            resp["warning_feedback"] = wf
+    return resp
 
 
 @router.post("/api/submissions")

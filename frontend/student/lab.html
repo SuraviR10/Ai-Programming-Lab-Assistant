@@ -261,6 +261,43 @@
       resize: none;
     }
 
+    .cm-error-line {
+      background: rgba(239, 68, 68, 0.16) !important;
+      border-left: 3px solid #ef4444;
+    }
+
+    .cm-warning-line {
+      background: rgba(251, 191, 36, 0.12) !important;
+      border-left: 3px solid #fbbf24;
+    }
+
+    .ai-source-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      margin-left: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.1);
+      color: #38bdf8;
+    }
+
+    .warning-banner {
+      margin-top: 10px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      color: #fde68a;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
     /* Output Terminal Area */
     .output-area {
       border-top: 1px solid var(--border-cyan);
@@ -552,6 +589,7 @@
         <!-- Output Box Tab -->
         <div style="padding: 16px 20px;" id="tab-output">
           <div class="output-box" id="output-box">Program output will appear here after clicking Run Code...</div>
+          <div id="compiler-warnings-box" style="display: none;"></div>
         </div>
 
         <!-- Test Cases Tab -->
@@ -1164,6 +1202,41 @@
       focusEditor();
     });
 
+    let highlightedLineHandle = null;
+
+    function clearEditorHighlights() {
+      if (cmEditor && highlightedLineHandle !== null) {
+        try {
+          cmEditor.removeLineClass(highlightedLineHandle, 'background', 'cm-error-line');
+          cmEditor.removeLineClass(highlightedLineHandle, 'background', 'cm-warning-line');
+        } catch (e) {}
+        highlightedLineHandle = null;
+      }
+    }
+
+    function highlightEditorLine(lineNum, kind = 'error') {
+      clearEditorHighlights();
+      if (!cmEditor || !lineNum || lineNum < 1) return;
+      const idx = Math.min(cmEditor.lineCount() - 1, lineNum - 1);
+      const cls = kind === 'warning' ? 'cm-warning-line' : 'cm-error-line';
+      highlightedLineHandle = cmEditor.addLineClass(idx, 'background', cls);
+      cmEditor.scrollIntoView({ line: idx, ch: 0 }, 80);
+    }
+
+    function renderWarningsBanner(warnings) {
+      const box = document.getElementById('compiler-warnings-box');
+      if (!box) return;
+      if (!Array.isArray(warnings) || warnings.length === 0) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      const lines = warnings.map(w => `• Line ${w.line || '?'}: ${escapeHtml(w.message || '')}`).join('\n');
+      box.className = 'warning-banner';
+      box.innerHTML = `<strong style="color:#fbbf24;">⚠️ Compiler Warnings (${warnings.length}) — Check before submitting:</strong>\n${lines}`;
+      box.style.display = 'block';
+    }
+
     // ── Render Point-Wise AI Feedback (Single & Multi-Error Support) ──
     function renderAIFeedback(feedback, statusHeading = 'AI TUTOR GUIDANCE') {
       if (!feedback || feedback.ai_disabled) return;
@@ -1183,11 +1256,14 @@
       const statusEl = document.getElementById('ai-status-text');
       const lineBadge = document.getElementById('ai-line-badge');
       const container = document.getElementById('ai-errors-container');
+      const srcLabel = (feedback.source || '').startsWith('groq:')
+        ? `GROQ AI (${feedback.source.replace('groq:', '')})`
+        : 'SMART GCC DIAGNOSTICS';
 
       const errors = Array.isArray(feedback.errors) && feedback.errors.length > 0 ? feedback.errors : null;
 
       if (errors && errors.length > 1) {
-        if (statusEl) statusEl.textContent = `⚠️ MULTIPLE ISSUES DETECTED (${errors.length} ERRORS FOUND)`;
+        if (statusEl) statusEl.innerHTML = `⚠️ MULTIPLE ISSUES DETECTED (${errors.length} FOUND)<span class="ai-source-badge">${escapeHtml(srcLabel)}</span>`;
         if (lineBadge) lineBadge.style.display = 'none';
 
         // Render each error as an individual structured card
@@ -1236,7 +1312,7 @@
 
       } else {
         // Single Error Rendering
-        if (statusEl) statusEl.textContent = statusHeading;
+        if (statusEl) statusEl.innerHTML = `${escapeHtml(statusHeading)}<span class="ai-source-badge">${escapeHtml(srcLabel)}</span>`;
 
         const actLine = feedback.actual_error_line;
         const repLine = feedback.reported_line;
@@ -1312,9 +1388,11 @@
       runStatus.textContent = 'COMPILING C CODE...';
       runStatus.style.color = '#f59e0b';
 
+      clearEditorHighlights();
+      renderWarningsBanner([]);
       tabAI.style.display = 'none';
       aiTab.style.display = 'none';
-      outputBox.textContent = 'Compiling C program with GCC MinGW...';
+      outputBox.textContent = 'Compiling C program with GCC MinGW (-Wall -Wextra)...';
       outputBox.style.color = 'var(--text-ghost)';
 
       document.querySelectorAll('.output-tab').forEach(t => t.classList.remove('active'));
@@ -1332,15 +1410,24 @@
           runStatus.style.color = res.test_passed === false ? '#f59e0b' : '#10b981';
           outputBox.textContent = (res.output !== undefined && res.output !== null && res.output !== '') ? res.output : '[Program completed execution with return code 0 (no output)]';
           outputBox.style.color = '#fff';
+          renderWarningsBanner(res.warnings || []);
 
           if (res.test_passed === false && res.ai_feedback && !res.ai_feedback.ai_disabled) {
+            if (res.ai_feedback.actual_error_line) highlightEditorLine(res.ai_feedback.actual_error_line, 'warning');
             renderAIFeedback(res.ai_feedback, 'DIAGNOSTIC LOGIC FEEDBACK');
-            // Keep Terminal Output active so student sees their exact stdout, and toast them to open AI tab
             document.querySelectorAll('.output-tab').forEach(t => t.classList.remove('active'));
             document.querySelector('[data-tab="output"]').classList.add('active');
             tabOutput.style.display = 'block';
             tabAI.style.display = 'none';
             if (typeof Toast !== 'undefined') Toast.warning('Output differs from expected. Click "AI Tutor Guidance" tab for help!');
+          } else if (res.warning_feedback && !res.warning_feedback.ai_disabled) {
+            if (res.warning_feedback.actual_error_line) highlightEditorLine(res.warning_feedback.actual_error_line, 'warning');
+            renderAIFeedback(res.warning_feedback, 'COMPILER WARNING DIAGNOSTICS');
+            document.querySelectorAll('.output-tab').forEach(t => t.classList.remove('active'));
+            document.querySelector('[data-tab="output"]').classList.add('active');
+            tabOutput.style.display = 'block';
+            tabAI.style.display = 'none';
+            if (typeof Toast !== 'undefined') Toast.warning('Program ran, but GCC flagged warning(s). Check AI Tutor Guidance!');
           } else if (res.test_passed === true && typeof Toast !== 'undefined') {
             Toast.success('Sample output matched! Click Submit Solution to run all hidden test cases.');
           }
@@ -1350,6 +1437,10 @@
           runStatus.style.color = '#f43f5e';
           outputBox.textContent = res.compiler_error || 'Compilation Error';
           outputBox.style.color = '#f43f5e';
+          renderWarningsBanner(res.warnings || []);
+
+          const errLine = (res.ai_feedback && res.ai_feedback.actual_error_line) || res.line;
+          if (errLine) highlightEditorLine(errLine, 'error');
 
           if (res.ai_feedback && !res.ai_feedback.ai_disabled) {
             renderAIFeedback(res.ai_feedback, 'COMPILER ERROR POINT-WISE GUIDANCE');
@@ -1379,6 +1470,7 @@
         const evalData = await API.submitSolution(currentProblem ? currentProblem.id : problemId, code, mode);
         if (evalData.success) {
           showResultModal(evalData);
+          renderWarningsBanner(evalData.warnings || []);
           if (evalData.test_case_results) {
             renderTestCaseResults(evalData.test_case_results);
           }

@@ -50,12 +50,15 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         hidden_failed_count = 0
         hidden_total_count = 0
         hidden_passed_count = 0
+        compile_warnings = []
 
         # 1. Execute against all test cases
         for idx, tc in enumerate(test_cases, 1):
             if tc.is_hidden:
                 hidden_total_count += 1
             run_res = compile_and_run(student_code, input_data=tc.input_data)
+            if idx == 1 and run_res.get("warnings"):
+                compile_warnings = run_res.get("warnings")
 
             if not run_res["success"]:
                 # Save failed compilation submission
@@ -75,12 +78,14 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
                 db.add(LabActivity(student_id=student_id, action="compile_error", details=f"Compilation error on Problem #{problem_id} (line {run_res.get('line')})"))
                 db.commit()
 
-                # Call Groq AI Error Analyzer with COMPLETE student code on compilation error
+                # Call AI/Smart Error Analyzer with COMPLETE student code and parsed GCC diagnostics
                 ai_feedback = analyze_compiler_error(
                     student_code=student_code,
                     compiler_error=run_res["compiler_error"],
                     line_number=run_res.get("line"),
-                    mode=mode
+                    mode=mode,
+                    parsed_errors=run_res.get("errors"),
+                    parsed_warnings=run_res.get("warnings")
                 )
 
                 return {
@@ -88,6 +93,8 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
                     "status": "COMPILATION_ERROR",
                     "compiler_error": run_res["compiler_error"],
                     "line": run_res.get("line"),
+                    "errors": run_res.get("errors") or [],
+                    "warnings": run_res.get("warnings") or [],
                     "ai_feedback": ai_feedback,
                     "score": 0.0,
                     "passed_test_cases": 0,
@@ -144,7 +151,8 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
                     problem_title=problem.title,
                     problem_description=problem.description,
                     failed_test_cases=failed_cases,
-                    mode=mode
+                    mode=mode,
+                    warnings=compile_warnings
                 )
                 ai_analysis = {
                     "classification": "PARTIALLY_CORRECT" if passed_count > 0 else "WRONG_ANSWER",
@@ -271,6 +279,7 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
             "total_test_cases": total_cases,
             "test_details": test_details,
             "test_case_results": test_details,
+            "warnings": compile_warnings,
             "ai_feedback": ai_feedback,
             "xp_earned": effective_xp,
             "is_creative": is_creative,
