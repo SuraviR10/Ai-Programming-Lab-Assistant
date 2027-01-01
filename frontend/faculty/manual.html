@@ -439,15 +439,17 @@ int main() {
             </div>
           </div>
 
-          <div style="margin-top: 28px; display: flex; justify-content: flex-end; gap: 12px;">
-            <button type="button" id="btnCancelEditProblem" onclick="cancelEditBankProblem()" class="btn" style="display: none; padding: 12px 20px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); border-radius: 8px; color: #fff; font-weight: 700; cursor: pointer;">
-              Cancel Edit
-            </button>
-            <button type="submit" id="btnCreateProblem" class="btn"
-              style="padding: 12px 28px; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: none; border-radius: 8px; color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 0 20px rgba(16, 185, 129, 0.4);">
-              ✓ Create & Publish Problem to Student Lab
-            </button>
-          </div>
+          <div style="margin-top: 28px; display: flex; justify-content: flex-end;">
+            <div style="margin-top: 28px; display: flex; justify-content: flex-end; gap: 12px;">
+              <button type="button" id="btnCancelEditProblem" onclick="cancelEditBankProblem()" class="btn"
+                style="display: none; padding: 12px 20px; background: rgba(255,255,255,0.08); border: 1px solid var(--border-subtle); border-radius: 8px; color: #fff; font-weight: 700; cursor: pointer;">
+                Cancel Edit
+              </button>
+              <button type="submit" id="btnCreateProblem" class="btn"
+                style="padding: 12px 28px; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: none; border-radius: 8px; color: #fff; font-weight: 800; cursor: pointer; box-shadow: 0 0 20px rgba(16, 185, 129, 0.4);">
+                ✓ Create & Publish Problem to Student Lab
+              </button>
+            </div>
         </form>
       </div>
     </div>
@@ -614,7 +616,7 @@ int main() {
 
     async function uploadFile(file) {
       if (!file.name.toLowerCase().endsWith('.pdf')) {
-        alert('Please select a valid PDF file.');
+        if (typeof Toast !== 'undefined') Toast.error('Please select a valid PDF file.');
         return;
       }
 
@@ -627,36 +629,35 @@ int main() {
       formData.append('file', file);
 
       try {
-        const res = await fetch('/api/faculty/manual/upload', {
-          method: 'POST',
-          body: formData
-        });
-        const data = await res.json();
-
-        if (res.ok && data.success) {
-          statusText.innerText = `✓ Analysis complete! Detected ${data.total_detected} programming problems. Ready for review.`;
-          currentManualId = data.manual_id;
-          if (typeof Toast !== 'undefined') Toast.success(`Extracted ${data.total_detected} programs from PDF.`);
-          await loadRecentManuals(data.manual_id);
+        const data = await API.uploadManual(formData);
+        if (data.is_scanned && !data.total_detected) {
+          statusText.innerText = `⚠️ Scanned PDF detected with no extractable text. Install Tesseract OCR or upload a text-based PDF.`;
+          if (typeof Toast !== 'undefined') Toast.warning('Scanned PDF detected — 0 programs extracted.');
         } else {
-          statusText.innerText = `⚠️ Upload failed: ${data.detail || 'Processing error'}`;
+          statusText.innerText = `✓ Analysis complete! Detected ${data.total_detected} programming problems. Ready for review.`;
+          if (typeof Toast !== 'undefined') Toast.success(`Extracted ${data.total_detected} programs from PDF.`);
         }
+        currentManualId = data.manual_id;
+        await loadRecentManuals(data.manual_id);
       } catch (err) {
         statusText.innerText = `⚠️ Upload failed: ${err.message}`;
+        if (typeof Toast !== 'undefined') Toast.error(`Upload failed: ${err.message}`);
+      } finally {
+        const fi = document.getElementById('fileInput');
+        if (fi) fi.value = '';
       }
     }
 
     async function loadPrograms(manualId) {
       try {
-        const res = await fetch(`/api/faculty/manual/${manualId}/programs`);
-        const data = await res.json();
-
-        if (res.ok && data.success) {
+        const data = await API.getManualPrograms(manualId);
+        if (data && data.success) {
           programsData = data.programs;
           renderProgramsTable(data.programs);
         }
       } catch (err) {
         console.error('Failed to load manual programs', err);
+        if (typeof Toast !== 'undefined') Toast.error('Failed to load manual programs: ' + err.message);
       }
     }
 
@@ -727,16 +728,10 @@ int main() {
       };
 
       try {
-        const res = await fetch(`/api/faculty/manual/program/${pId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (res.ok) {
-          closeEditModal();
-          if (typeof Toast !== 'undefined') Toast.success('Program updated and verified.');
-          if (currentManualId) loadPrograms(currentManualId);
-        }
+        await API.updateManualProgram(pId, body);
+        closeEditModal();
+        if (typeof Toast !== 'undefined') Toast.success('Program updated and verified.');
+        if (currentManualId) loadPrograms(currentManualId);
       } catch (err) {
         if (typeof Toast !== 'undefined') Toast.error('Failed to update program: ' + err.message);
       }
@@ -744,13 +739,10 @@ int main() {
 
     async function approveProgram(programId) {
       try {
-        const res = await fetch(`/api/faculty/manual/program/${programId}/approve`, { method: 'POST' });
-        const data = await res.json();
-        if (res.ok && data.success) {
-          if (typeof Toast !== 'undefined') Toast.success(data.message);
-          if (currentManualId) loadPrograms(currentManualId);
-          loadProblemBank();
-        }
+        const data = await API.approveManualProgram(programId);
+        if (typeof Toast !== 'undefined') Toast.success(data.message);
+        if (currentManualId) loadPrograms(currentManualId);
+        loadProblemBank();
       } catch (err) {
         if (typeof Toast !== 'undefined') Toast.error('Failed to approve program: ' + err.message);
       }
@@ -762,13 +754,10 @@ int main() {
         return;
       }
       try {
-        const res = await fetch(`/api/faculty/manual/${currentManualId}/publish-all`, { method: 'POST' });
-        const data = await res.json();
-        if (res.ok && data.success) {
-          if (typeof Toast !== 'undefined') Toast.success(data.message);
-          loadPrograms(currentManualId);
-          loadProblemBank();
-        }
+        const data = await API.publishAllManualPrograms(currentManualId);
+        if (typeof Toast !== 'undefined') Toast.success(data.message);
+        loadPrograms(currentManualId);
+        loadProblemBank();
       } catch (err) {
         if (typeof Toast !== 'undefined') Toast.error('Failed to publish all programs: ' + err.message);
       }
@@ -833,6 +822,8 @@ int main() {
           : await API.createProblemManually(problemData);
         if (res.success) {
           if (typeof Toast !== 'undefined') Toast.success(res.message);
+          editingBankProblemId = null;
+          document.getElementById('createProblemForm').reset();
           cancelEditBankProblem();
           loadProblemBank();
         } else {
@@ -952,10 +943,9 @@ int main() {
 
     async function loadRecentManuals(selectId = null) {
       try {
-        const res = await fetch('/api/faculty/manuals');
-        const data = await res.json();
+        const data = await API.getManuals();
         const sel = document.getElementById('manualSelector');
-        if (res.ok && data.lab_manuals && data.lab_manuals.length > 0) {
+        if (data && data.lab_manuals && data.lab_manuals.length > 0) {
           if (sel) {
             sel.innerHTML = data.lab_manuals.map(m =>
               `<option value="${m.id}">${escapeHtml(m.file_name)} (${m.total_detected_programs} programs)</option>`
@@ -967,7 +957,9 @@ int main() {
         } else if (sel) {
           sel.innerHTML = '<option value="">No manuals uploaded yet</option>';
         }
-      } catch (err) { }
+      } catch (err) {
+        console.error('Failed to load manuals', err);
+      }
     }
 
     function escapeHtml(str) {

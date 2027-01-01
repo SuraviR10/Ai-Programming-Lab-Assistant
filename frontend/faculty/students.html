@@ -435,8 +435,8 @@
         const matchesSection = section === 'all' || (s.section === section);
 
         let matchesStatus = true;
-        if (status === 'ontrack') matchesStatus = s.average_score >= 7.0;
-        else if (status === 'attention') matchesStatus = s.average_score < 7.0;
+        if (status === 'ontrack') matchesStatus = s.submissions_count > 0 && s.average_score >= 7.0;
+        else if (status === 'attention') matchesStatus = s.submissions_count > 0 && s.average_score < 7.0;
         else if (status === 'violations') matchesStatus = (s.tab_switches || 0) > 0;
 
         return matchesQuery && matchesSection && matchesStatus;

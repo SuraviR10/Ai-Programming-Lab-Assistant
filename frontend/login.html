@@ -124,11 +124,17 @@
         </div>
       </div>
 
-      <h1 style="font-size: var(--text-2xl); font-weight: 800; margin-bottom: 6px;">Student & Faculty Login</h1>
-      <p style="font-size: var(--text-sm); color: var(--text-faint); margin-bottom: 24px;">Enter your college credentials to access the AI C Programming Laboratory.</p>
+      <h1 id="auth-heading" style="font-size: var(--text-2xl); font-weight: 800; margin-bottom: 6px;">Student & Faculty Login</h1>
+      <p id="auth-subtitle" style="font-size: var(--text-sm); color: var(--text-faint); margin-bottom: 20px;">Enter your college credentials to access the AI C Programming Laboratory.</p>
 
-      <!-- Role Selector -->
-      <div class="role-toggle-bar" role="tablist">
+      <!-- Mode Switcher: Sign In vs Register -->
+      <div class="role-toggle-bar" style="margin-bottom: 16px;">
+        <button type="button" class="role-btn active" id="mode-signin-btn" onclick="switchAuthMode('signin')">Sign In</button>
+        <button type="button" class="role-btn" id="mode-signup-btn" onclick="switchAuthMode('signup')">Register Student</button>
+      </div>
+
+      <!-- Role Selector (Sign In mode) -->
+      <div class="role-toggle-bar" role="tablist" id="role-toggle-bar">
         <button class="role-btn active" data-role="student" role="tab" id="btn-role-student">Student</button>
         <button class="role-btn" data-role="faculty" role="tab" id="btn-role-faculty">Faculty</button>
       </div>
@@ -144,12 +150,48 @@
           <label class="input-label" for="input-password">Password</label>
           <div style="position: relative;">
             <input class="login-input" type="password" id="input-password" placeholder="••••••••" autocomplete="current-password" required value="password123" style="padding-right: 48px;" />
-            <button type="button" id="toggle-pw-btn" onclick="togglePasswordVisibility()" title="Show/Hide Password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: 13px; font-weight: 700;">SHOW</button>
+            <button type="button" id="toggle-pw-btn" onclick="togglePasswordVisibility('input-password', 'toggle-pw-btn')" title="Show/Hide Password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: 13px; font-weight: 700;">SHOW</button>
           </div>
         </div>
 
         <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-login" style="width: 100%;" data-magnetic>
           <span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">SIGN IN →</span>
+        </button>
+      </form>
+
+      <!-- Student Registration Form -->
+      <form id="terminal-register-form" style="display: none;">
+        <div class="input-group">
+          <label class="input-label" for="reg-user-id">Student College ID *</label>
+          <input class="login-input" type="text" id="reg-user-id" placeholder="e.g. STU2026001" autocomplete="username" required />
+        </div>
+        <div class="input-group">
+          <label class="input-label" for="reg-full-name">Full Name *</label>
+          <input class="login-input" type="text" id="reg-full-name" placeholder="e.g. Aarav Sharma" autocomplete="name" required />
+        </div>
+        <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;">
+          <div class="input-group">
+            <label class="input-label" for="reg-email">College Email</label>
+            <input class="login-input" type="email" id="reg-email" placeholder="student@college.edu" autocomplete="email" />
+          </div>
+          <div class="input-group">
+            <label class="input-label" for="reg-section">Section</label>
+            <input class="login-input" type="text" id="reg-section" placeholder="A" value="A" maxlength="8" />
+          </div>
+        </div>
+        <div class="input-group">
+          <label class="input-label" for="reg-password">Password (min 6 chars) *</label>
+          <div style="position: relative;">
+            <input class="login-input" type="password" id="reg-password" placeholder="Create password" autocomplete="new-password" minlength="6" required style="padding-right: 48px;" />
+            <button type="button" id="toggle-reg-pw-btn" onclick="togglePasswordVisibility('reg-password', 'toggle-reg-pw-btn')" title="Show/Hide Password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: 13px; font-weight: 700;">SHOW</button>
+          </div>
+        </div>
+        <div class="input-group" style="margin-bottom: 20px;">
+          <label class="input-label" for="reg-confirm-password">Confirm Password *</label>
+          <input class="login-input" type="password" id="reg-confirm-password" placeholder="Re-enter password" autocomplete="new-password" minlength="6" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-register" style="width: 100%;" data-magnetic>
+          <span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">CREATE ACCOUNT →</span>
         </button>
       </form>
 
@@ -180,11 +222,44 @@
     const labelUserId = document.getElementById('label-user-id');
     const inputUserId = document.getElementById('input-user-id');
     const form = document.getElementById('terminal-login-form');
+    const regForm = document.getElementById('terminal-register-form');
     const submitBtn = document.getElementById('btn-submit-login');
+    const regSubmitBtn = document.getElementById('btn-submit-register');
 
-    function togglePasswordVisibility() {
-      const pw = document.getElementById('input-password');
-      const btn = document.getElementById('toggle-pw-btn');
+    function showAuthError(targetForm, message) {
+      let errBox = targetForm.querySelector('.auth-error-box');
+      if (!errBox) {
+        errBox = document.createElement('div');
+        errBox.className = 'auth-error-box';
+        errBox.style.cssText = 'margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:12px;font-weight:600;';
+        targetForm.appendChild(errBox);
+      }
+      errBox.textContent = message;
+    }
+
+    function clearAuthError(targetForm) {
+      const errBox = targetForm && targetForm.querySelector('.auth-error-box');
+      if (errBox) errBox.remove();
+    }
+
+    function switchAuthMode(mode) {
+      const isSignup = mode === 'signup';
+      document.getElementById('mode-signin-btn').classList.toggle('active', !isSignup);
+      document.getElementById('mode-signup-btn').classList.toggle('active', isSignup);
+      document.getElementById('role-toggle-bar').style.display = isSignup ? 'none' : 'flex';
+      form.style.display = isSignup ? 'none' : 'block';
+      regForm.style.display = isSignup ? 'block' : 'none';
+      document.getElementById('auth-heading').textContent = isSignup ? 'Create Student Account' : 'Student & Faculty Login';
+      document.getElementById('auth-subtitle').textContent = isSignup
+        ? 'Register your college ID with a secure password to start practicing C.'
+        : 'Enter your college credentials to access the AI C Programming Laboratory.';
+      clearAuthError(form);
+      clearAuthError(regForm);
+    }
+
+    function togglePasswordVisibility(inputId = 'input-password', btnId = 'toggle-pw-btn') {
+      const pw = document.getElementById(inputId);
+      const btn = document.getElementById(btnId);
       if (!pw) return;
       const show = pw.type === 'password';
       pw.type = show ? 'text' : 'password';
@@ -192,6 +267,7 @@
     }
 
     function quickFillLogin(id, role) {
+      switchAuthMode('signin');
       const targetBtn = document.querySelector(`.role-btn[data-role="${role}"]`);
       if (targetBtn) targetBtn.click();
       inputUserId.value = id;
@@ -227,9 +303,10 @@
 
 
       const userId = inputUserId.value.trim() || (selectedRole === 'faculty' ? 'FAC2024001' : 'STU2024001');
+      const password = (document.getElementById('input-password') || {}).value || '';
 
       try {
-        const res = await API.login(userId, selectedRole);
+        const res = await API.login(userId, selectedRole, password);
         if (!res || !res.success) {
           throw new Error((res && res.detail) || 'Authentication failed.');
         }
@@ -243,14 +320,47 @@
       } catch (err) {
         submitBtn.disabled = false;
         submitBtn.innerHTML = '<span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">SIGN IN →</span>';
-        let errBox = document.getElementById('login-error-box');
-        if (!errBox) {
-          errBox = document.createElement('div');
-          errBox.id = 'login-error-box';
-          errBox.style.cssText = 'margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:12px;font-weight:600;';
-          form.appendChild(errBox);
+        showAuthError(form, 'Login failed: ' + (err.message || 'Unable to reach backend server.'));
+      }
+    });
+
+    regForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearAuthError(regForm);
+
+      const userId = document.getElementById('reg-user-id').value.trim();
+      const fullName = document.getElementById('reg-full-name').value.trim();
+      const email = document.getElementById('reg-email').value.trim();
+      const section = document.getElementById('reg-section').value.trim() || 'A';
+      const password = document.getElementById('reg-password').value;
+      const confirmPw = document.getElementById('reg-confirm-password').value;
+
+      if (!userId || !fullName) {
+        showAuthError(regForm, 'Student College ID and Full Name are required.');
+        return;
+      }
+      if (password.length < 6) {
+        showAuthError(regForm, 'Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPw) {
+        showAuthError(regForm, 'Passwords do not match.');
+        return;
+      }
+
+      regSubmitBtn.disabled = true;
+      regSubmitBtn.innerHTML = '<span class="spinner"></span> CREATING ACCOUNT...';
+
+      try {
+        const res = await API.register(userId, fullName, password, email, section);
+        if (!res || !res.success) {
+          throw new Error((res && res.detail) || 'Registration failed.');
         }
-        errBox.textContent = 'Login failed: ' + (err.message || 'Unable to reach backend server.');
+        window.location.href = 'student/dashboard.html';
+      } catch (err) {
+        regSubmitBtn.disabled = false;
+        regSubmitBtn.innerHTML = '<span style="font-family: var(--font-cyber); letter-spacing: 0.05em;">CREATE ACCOUNT →</span>';
+        showAuthError(regForm, 'Registration failed: ' + (err.message || 'Unable to reach backend server.'));
       }
     });
   </script>

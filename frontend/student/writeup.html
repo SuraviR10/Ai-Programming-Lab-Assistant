@@ -476,6 +476,11 @@
         const res = await API.submitWriteup(writeupId, codeMap, analysisMap);
         if (res.success) {
           isReadOnly = true;
+          if (cmEditor) cmEditor.setOption('readOnly', true);
+          ['input-algo', 'input-time-comp', 'input-space-comp', 'input-edge-cases'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.readOnly = true;
+          });
           const modal = document.getElementById('writeup-result-modal');
           const body = document.getElementById('writeup-result-body');
           const rows = (res.breakdown || []).map((b, i) => `

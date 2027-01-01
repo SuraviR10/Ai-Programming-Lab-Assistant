@@ -45,7 +45,9 @@ const Navigation = (() => {
   function renderSidebar(role = 'student', activeId = '') {
     const menu = role === 'faculty' ? facultyMenu : studentMenu;
     const storedName = localStorage.getItem('codeverse_user_name');
-    const userName = storedName || (role === 'faculty' ? 'Dr. Anand Kumar' : 'Student');
+    const rawUserName = storedName || (role === 'faculty' ? 'Dr. Anand Kumar' : 'Student');
+    const userName = String(rawUserName).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const userInitial = String(rawUserName).charAt(0).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const userRole = role === 'faculty' ? 'Faculty Instructor' : 'C Student';
     const isMuted = typeof SoundFX !== 'undefined' ? SoundFX.getMuted() : false;
 
@@ -99,7 +101,7 @@ const Navigation = (() => {
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
           <div style="display: flex; align-items: center; gap: 10px;">
             <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--gradient-primary); display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 13px; box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);">
-              ${userName.charAt(0)}
+              ${userInitial}
             </div>
             <div>
               <div style="font-size: 13px; font-weight: 700; color: var(--text-primary);">${userName}</div>

@@ -23,6 +23,7 @@ POST /api/faculty/similarity/scan/{problem_id} — Trigger pairwise similarity s
 """
 
 import os
+import uuid
 import json
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
@@ -37,6 +38,19 @@ from services.pdf_extraction_service import extract_text_from_pdf_bytes, extract
 
 
 router = APIRouter(prefix="/api/faculty", tags=["faculty"])
+
+_MAX_PDF_BYTES = 20 * 1024 * 1024  # 20 MB
+
+
+def _safe_json_loads(raw, default):
+    if not raw:
+        return default
+    if isinstance(raw, (list, dict)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return default
 
 
 class CreateWriteupRequest(BaseModel):
@@ -121,7 +135,7 @@ def get_faculty_dashboard(db: Session = Depends(get_db)):
     concept_stats = {}
 
     for p in all_problems:
-        concepts = json.loads(p.concepts) if p.concepts else []
+        concepts = _safe_json_loads(p.concepts, [])
         topic = concepts[0] if concepts else "General C"
         if topic not in concept_stats:
             concept_stats[topic] = {"total_attempts": 0, "failures": 0, "scores": []}
@@ -338,7 +352,7 @@ def list_faculty_problems(db: Session = Depends(get_db)):
             "title": p.title,
             "description": p.description,
             "difficulty": p.difficulty,
-            "concepts": json.loads(p.concepts) if isinstance(p.concepts, str) else p.concepts,
+            "concepts": _safe_json_loads(p.concepts, []),
             "input_format": p.input_format,
             "output_format": p.output_format,
             "constraints": p.constraints,
@@ -363,6 +377,8 @@ def list_faculty_problems(db: Session = Depends(get_db)):
 def create_problem_manually(req: CreateProblemManualRequest, db: Session = Depends(get_db)):
     if not req.title.strip() or not req.description.strip():
         raise HTTPException(status_code=400, detail="Title and Problem Statement are required.")
+    if req.difficulty not in ("easy", "medium", "hard"):
+        raise HTTPException(status_code=400, detail="Difficulty must be 'easy', 'medium', or 'hard'.")
 
     starter = req.starter_code
     if not starter or not starter.strip():
@@ -438,11 +454,17 @@ def update_problem(problem_id: int, req: CreateProblemManualRequest, db: Session
     p = db.query(Problem).filter(Problem.id == problem_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Problem not found")
+    if not req.title.strip() or not req.description.strip():
+        raise HTTPException(status_code=400, detail="Title and Problem Statement are required.")
+    if req.difficulty not in ("easy", "medium", "hard"):
+        raise HTTPException(status_code=400, detail="Difficulty must be 'easy', 'medium', or 'hard'.")
 
     p.title = req.title.strip()
     p.description = req.description.strip()
     p.difficulty = req.difficulty
-    p.concepts = json.dumps([req.topic, "Faculty Problem"])
+    existing_concepts = _safe_json_loads(p.concepts, [])
+    secondary = [c for c in existing_concepts if c and c.lower() != req.topic.strip().lower()]
+    p.concepts = json.dumps([req.topic.strip()] + secondary[:5])
     p.input_format = req.input_format
     p.output_format = req.output_format
     p.constraints = req.constraints
@@ -451,6 +473,7 @@ def update_problem(problem_id: int, req: CreateProblemManualRequest, db: Session
     if req.sample_output is not None: p.sample_output = req.sample_output
     if req.expected_output is not None: p.expected_output = req.expected_output
     p.requires_input = bool(p.sample_input and p.sample_input.strip())
+    p.allows_fixed_output = not p.requires_input
     p.xp_reward = req.xp_reward
 
     if req.test_cases and len(req.test_cases) > 0:
@@ -479,6 +502,17 @@ def delete_problem(problem_id: int, db: Session = Depends(get_db)):
     db.query(StudentFeedback).filter(StudentFeedback.problem_id == problem_id).delete()
     db.query(Submission).filter(Submission.problem_id == problem_id).delete()
     db.query(TestCase).filter(TestCase.problem_id == problem_id).delete()
+
+    # Remove dangling references from WriteUps and Exams
+    for w in db.query(WriteUp).all():
+        q_ids = _safe_json_loads(w.question_ids, [])
+        if problem_id in q_ids:
+            w.question_ids = json.dumps([q for q in q_ids if q != problem_id])
+    for ex in db.query(Exam).all():
+        q_ids = _safe_json_loads(ex.question_ids, [])
+        if problem_id in q_ids:
+            ex.question_ids = json.dumps([q for q in q_ids if q != problem_id])
+
     db.delete(p)
     db.commit()
 
@@ -511,12 +545,23 @@ def list_faculty_writeups(db: Session = Depends(get_db)):
 
 @router.post("/writeups")
 def create_writeup(request: CreateWriteupRequest, db: Session = Depends(get_db)):
+    if not request.title.strip():
+        raise HTTPException(status_code=400, detail="Write-up title is required.")
+    if not (1 <= request.duration_minutes <= 360):
+        raise HTTPException(status_code=400, detail="Duration must be between 1 and 360 minutes.")
+    if not request.question_ids:
+        raise HTTPException(status_code=400, detail="Select at least one problem.")
+    valid_ids = [p.id for p in db.query(Problem.id).filter(Problem.id.in_(request.question_ids)).all()]
+    if not valid_ids:
+        raise HTTPException(status_code=400, detail="None of the selected problems exist.")
+    if request.ai_policy not in ("none", "limited", "full"):
+        raise HTTPException(status_code=400, detail="Invalid ai_policy.")
     w = WriteUp(
-        title=request.title,
-        description=request.description,
-        topics=request.topics,
+        title=request.title.strip(),
+        description=request.description.strip(),
+        topics=request.topics.strip(),
         duration_minutes=request.duration_minutes,
-        question_ids=json.dumps(request.question_ids),
+        question_ids=json.dumps([qid for qid in request.question_ids if qid in valid_ids]),
         ai_policy=request.ai_policy,
         is_active=True
     )
@@ -561,12 +606,21 @@ def list_faculty_exams(db: Session = Depends(get_db)):
 
 @router.post("/exams")
 def create_exam(request: CreateExamRequest, db: Session = Depends(get_db)):
+    if not request.title.strip():
+        raise HTTPException(status_code=400, detail="Exam title is required.")
+    if not (1 <= request.duration_minutes <= 360):
+        raise HTTPException(status_code=400, detail="Duration must be between 1 and 360 minutes.")
+    if not request.question_ids:
+        raise HTTPException(status_code=400, detail="Select at least one problem.")
+    valid_ids = [p.id for p in db.query(Problem.id).filter(Problem.id.in_(request.question_ids)).all()]
+    if not valid_ids:
+        raise HTTPException(status_code=400, detail="None of the selected problems exist.")
     e = Exam(
-        title=request.title,
-        description=request.description,
-        topics=request.topics,
+        title=request.title.strip(),
+        description=request.description.strip(),
+        topics=request.topics.strip(),
         duration_minutes=request.duration_minutes,
-        question_ids=json.dumps(request.question_ids),
+        question_ids=json.dumps([qid for qid in request.question_ids if qid in valid_ids]),
         is_active=True
     )
     db.add(e)
@@ -621,6 +675,8 @@ def list_suspicious_submissions(db: Session = Depends(get_db)):
 
 @router.post("/review_submission/{analysis_id}")
 def review_submission(analysis_id: int, status: str = "approved", faculty_id: str = "FAC2024001", db: Session = Depends(get_db)):
+    if status not in ("pending", "approved", "flagged"):
+        raise HTTPException(status_code=400, detail="Status must be 'pending', 'approved', or 'flagged'.")
     analysis = db.query(SubmissionAnalysis).filter(SubmissionAnalysis.id == analysis_id).first()
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis record not found")
@@ -654,7 +710,7 @@ def list_similarity_reports(db: Session = Depends(get_db)):
             "similarity_percentage": r.similarity_percentage,
             "structural_similarity": r.structural_similarity,
             "token_similarity": r.token_similarity,
-            "matched_patterns": json.loads(r.matched_patterns) if r.matched_patterns else [],
+            "matched_patterns": _safe_json_loads(r.matched_patterns, []),
             "normalized_code_1": r.normalized_code_1,
             "normalized_code_2": r.normalized_code_2,
             "is_flagged": r.is_flagged,
@@ -667,11 +723,14 @@ def list_similarity_reports(db: Session = Depends(get_db)):
 
 @router.post("/review_similarity/{similarity_id}")
 def review_similarity(similarity_id: int, status: str = "dismissed", notes: str | None = None, db: Session = Depends(get_db)):
+    if status not in ("pending", "flagged", "dismissed", "verified"):
+        raise HTTPException(status_code=400, detail="Status must be 'pending', 'flagged', 'dismissed', or 'verified'.")
     record = db.query(CodeSimilarityAnalysis).filter(CodeSimilarityAnalysis.id == similarity_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Similarity record not found")
     record.review_status = status
     record.faculty_reviewed = True
+    record.is_flagged = status in ("flagged", "verified")
     if notes:
         record.review_notes = notes
     db.commit()
@@ -685,7 +744,7 @@ def trigger_similarity_scan(problem_id: int, db: Session = Depends(get_db)):
     if not prob:
         raise HTTPException(status_code=404, detail="Problem not found")
 
-    submissions = db.query(Submission).filter(Submission.problem_id == problem_id).all()
+    submissions = db.query(Submission).filter(Submission.problem_id == problem_id).order_by(Submission.timestamp.asc()).all()
     latest_by_student = {}
     for s in submissions:
         if s.code and s.code.strip():
@@ -780,12 +839,15 @@ async def upload_lab_manual(
     contents = await file.read()
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(contents) > _MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF file exceeds the 20 MB upload limit.")
 
     import tempfile
     safe_name = os.path.basename(file.filename or "manual.pdf")
     upload_dir = os.path.join(tempfile.gettempdir(), "lab_manuals")
     os.makedirs(upload_dir, exist_ok=True)
-    file_path = os.path.join(upload_dir, safe_name)
+    stored_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+    file_path = os.path.join(upload_dir, stored_name)
     with open(file_path, "wb") as f:
         f.write(contents)
 
@@ -804,16 +866,25 @@ async def upload_lab_manual(
     log_entry = ProgramExtractionLog(
         manual_id=manual.id,
         log_level="info" if extraction["success"] else "error",
-        message=f"PDF extraction completed. Pages: {extraction['total_pages']}, Scanned: {extraction['is_scanned']}"
+        message=(
+            f"PDF extraction completed. Pages: {extraction['total_pages']}, Scanned: {extraction['is_scanned']}, OCR used: {extraction.get('ocr_used', False)}"
+            if extraction["success"]
+            else f"PDF extraction failed: {extraction.get('error') or 'Unknown error'}"
+        )
     )
     db.add(log_entry)
 
-    if extraction["is_scanned"]:
+    if not extraction["success"]:
+        manual.processing_status = "failed"
+        db.commit()
+        raise HTTPException(status_code=422, detail=f"Failed to read PDF file: {extraction.get('error') or 'Corrupted or unsupported PDF.'}")
+
+    if extraction["is_scanned"] and not extraction.get("ocr_used"):
         manual.processing_status = "scanned_pdf"
         db.commit()
 
     pdf_text = extraction.get("text", "")
-    detected_programs = extract_programs_from_manual_text(pdf_text) if pdf_text else []
+    detected_programs = extract_programs_from_manual_text(pdf_text, is_ocr=extraction.get("ocr_used", False)) if pdf_text else []
 
     db_programs = []
     topics_set = set()
@@ -919,8 +990,8 @@ def get_manual_programs(manual_id: int, db: Session = Depends(get_db)):
                 "sample_output": p.sample_output,
                 "expected_output": p.expected_output,
                 "objective": p.objective,
-                "test_cases": json.loads(p.test_cases) if p.test_cases else [],
-                "validation_report": json.loads(p.validation_report) if p.validation_report else {},
+                "test_cases": _safe_json_loads(p.test_cases, []),
+                "validation_report": _safe_json_loads(p.validation_report, {}),
                 "reference_code": p.reference_code,
                 "confidence": round(p.extraction_confidence, 2),
                 "faculty_verified": p.faculty_verified,
@@ -943,7 +1014,9 @@ def update_manual_program(program_id: int, req: UpdateProgramRequest, db: Sessio
     if req.output_format is not None: mp.output_format = req.output_format
     if req.constraints is not None: mp.constraints = req.constraints
     if req.sample_input is not None: mp.sample_input = req.sample_input
-    if req.sample_output is not None: mp.sample_output = req.sample_output
+    if req.sample_output is not None:
+        mp.sample_output = req.sample_output
+        mp.expected_output = req.sample_output
     if req.reference_code is not None: mp.reference_code = req.reference_code
     if req.faculty_verified is not None: mp.faculty_verified = req.faculty_verified
 
@@ -994,7 +1067,7 @@ def approve_and_publish_program(program_id: int, db: Session = Depends(get_db)):
         db.add(new_p)
         db.flush()
 
-        stored_tcs = json.loads(mp.test_cases) if mp.test_cases else []
+        stored_tcs = _safe_json_loads(mp.test_cases, [])
         if stored_tcs:
             for idx, tci in enumerate(stored_tcs):
                 db.add(TestCase(
@@ -1054,7 +1127,7 @@ def publish_all_programs(manual_id: int, db: Session = Depends(get_db)):
             db.add(p)
             db.flush()
 
-            stored_tcs = json.loads(mp.test_cases) if mp.test_cases else []
+            stored_tcs = _safe_json_loads(mp.test_cases, [])
             if stored_tcs:
                 for idx, tci in enumerate(stored_tcs):
                     db.add(TestCase(
@@ -1069,4 +1142,4 @@ def publish_all_programs(manual_id: int, db: Session = Depends(get_db)):
 
     db.commit()
 
-    return {"success": True, "message": f"All {len(programs)} programs from manual approved and published!"}
+    return {"success": True, "published_count": published_count, "message": f"Published {published_count} new program(s) ({len(programs)} total verified in manual)!"}

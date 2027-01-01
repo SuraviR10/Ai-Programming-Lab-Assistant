@@ -104,6 +104,7 @@ class User(Base):
     rank = Column(String(64), default="Novice Coder")
     streak_days = Column(Integer, default=1)
     section = Column(String(16), default="A")
+    password_hash = Column(String(256), nullable=True)
 
 
 class Problem(Base):
@@ -878,6 +879,7 @@ def init_db_and_seed():
             ("problems", "requires_input", "BOOLEAN DEFAULT TRUE" if not is_sqlite else "BOOLEAN DEFAULT 1"),
             ("problems", "allows_fixed_output", "BOOLEAN DEFAULT FALSE" if not is_sqlite else "BOOLEAN DEFAULT 0"),
             ("problems", "reference_code", "TEXT"),
+            ("users", "password_hash", "VARCHAR(256)"),
             ("writeup_sessions", "analysis_data", "TEXT DEFAULT '{}'"),
             ("manual_programs", "objective", "TEXT"),
             ("manual_programs", "input_description", "TEXT"),

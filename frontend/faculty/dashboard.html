@@ -831,6 +831,9 @@ int main() {
 
       } catch (err) {
         console.warn('Dashboard data refresh failed', err);
+        if (isInitial && typeof Toast !== 'undefined') {
+          Toast.error('Unable to load faculty dashboard from backend.');
+        }
       }
     }
 
@@ -1188,7 +1191,7 @@ int main() {
         container.innerHTML += `
           <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #e2e8f0; margin-bottom: 6px; cursor: pointer;">
             <input type="checkbox" name="${prefix}_problems" value="${p.id}" />
-            <span><strong>#${p.id} ${p.title}</strong> (${p.difficulty.toUpperCase()})</span>
+            <span><strong>#${p.id} ${escapeHtml(p.title)}</strong> (${escapeHtml((p.difficulty || '').toUpperCase())})</span>
           </label>
         `;
       });
@@ -1277,6 +1280,17 @@ int main() {
           Toast.success(`Problem '${title}' published successfully to Student Bank!`);
           closeModal('modal-create-problem');
           document.getElementById('create-problem-form').reset();
+          const tcWrap = document.getElementById('test-cases-container');
+          if (tcWrap) {
+            tcWrap.innerHTML = `<div class="test-case-row">
+              <input type="text" class="form-input tc-input" placeholder="Input Stdin (e.g. 5\\n1 2 3 4 5)" />
+              <input type="text" class="form-input tc-expected" placeholder="Expected Output (e.g. 15)" required />
+              <label style="font-size: 11px; color: var(--text-ghost); display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <input type="checkbox" class="tc-hidden" /> Hidden
+              </label>
+              <button type="button" onclick="this.parentElement.remove()" style="background: none; border: none; color: #ef4444; cursor: pointer;">✕</button>
+            </div>`;
+          }
           await loadProblemBankForModals();
           await refreshDashboardData(false);
         }

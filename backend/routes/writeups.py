@@ -32,13 +32,24 @@ class SubmitWriteupRequest(BaseModel):
     analysis_map: dict | None = None
 
 
+def _safe_json_loads(raw, default):
+    if not raw:
+        return default
+    if isinstance(raw, (list, dict)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return default
+
+
 @router.get("")
 def list_writeups(student_id: str = "STU2024001", db: Session = Depends(get_db)):
     writeups = db.query(WriteUp).filter(WriteUp.is_active == True).all()
 
     results = []
     for w in writeups:
-        q_ids = json.loads(w.question_ids) if w.question_ids else []
+        q_ids = _safe_json_loads(w.question_ids, [])
         session = db.query(WriteUpSession).filter(
             WriteUpSession.writeup_id == w.id,
             WriteUpSession.student_id == student_id
@@ -69,8 +80,9 @@ def start_writeup(writeup_id: int, request: StartWriteupRequest, db: Session = D
     if not w:
         raise HTTPException(status_code=404, detail="Write-up not found")
 
-    q_ids = json.loads(w.question_ids) if w.question_ids else []
-    problems = db.query(Problem).filter(Problem.id.in_(q_ids)).all()
+    q_ids = _safe_json_loads(w.question_ids, [])
+    prob_map = {p.id: p for p in db.query(Problem).filter(Problem.id.in_(q_ids)).all()} if q_ids else {}
+    problems = [prob_map[qid] for qid in q_ids if qid in prob_map]
 
     # Get or create active session
     session = db.query(WriteUpSession).filter(
@@ -111,13 +123,8 @@ def start_writeup(writeup_id: int, request: StartWriteupRequest, db: Session = D
         db.commit()
 
     prob_details = []
-    saved_map = json.loads(session.saved_code) if session.saved_code else {}
-    saved_analysis = {}
-    try:
-        raw_an = getattr(session, "analysis_data", None)
-        saved_analysis = json.loads(raw_an) if raw_an else {}
-    except Exception:
-        saved_analysis = {}
+    saved_map = _safe_json_loads(session.saved_code, {})
+    saved_analysis = _safe_json_loads(getattr(session, "analysis_data", None), {})
 
     for p in problems:
         prob_details.append({
@@ -223,8 +230,12 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
         db.commit()
         db.refresh(session)
 
-    q_ids = json.loads(w.question_ids) if w and w.question_ids else []
-    problems = db.query(Problem).filter(Problem.id.in_(q_ids)).all() if q_ids else []
+    if session.status in ("submitted", "expired"):
+        raise HTTPException(status_code=409, detail=f"Write-up session is already {session.status} and cannot be resubmitted.")
+
+    q_ids = _safe_json_loads(w.question_ids, []) if w else []
+    prob_map = {p.id: p for p in db.query(Problem).filter(Problem.id.in_(q_ids)).all()} if q_ids else {}
+    problems = [prob_map[qid] for qid in q_ids if qid in prob_map]
 
     total_problems = len(problems) if problems else 1
     score_per_problem = 10.0 / total_problems
@@ -232,7 +243,9 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
     total_score = 0.0
     breakdown = []
 
-    from services.gcc_service import compile_and_run
+    from services.gcc_service import compile_and_run_multiple
+    from services.anti_hardcoding_service import analyze_c_code_structure
+    from database import SubmissionAnalysis
 
     for p in problems:
         code = request.code_map.get(str(p.id)) or request.code_map.get(p.id) or ""
@@ -242,35 +255,55 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
 
         total_tc = len(test_cases)
         passed_tc = 0
+        hidden_failed = 0
         prob_status = "NOT_ATTEMPTED"
         comp_error = ""
+        avg_exec_ms = 0.0
+        is_hardcoded = False
+        static_res = None
 
         if code.strip():
-            compiled_ok = True
-            total_exec_ms = 0.0
-            for tc in test_cases:
-                run_res = compile_and_run(code, input_data=tc.input_data)
-                total_exec_ms += run_res.get("execution_time_ms", 0.0)
-                if not run_res["success"]:
-                    compiled_ok = False
-                    comp_error = run_res.get("compiler_error", "Compilation failed.")
-                    break
-                else:
+            batch = compile_and_run_multiple(code, [tc.input_data for tc in test_cases])
+            if not batch.get("compiled"):
+                prob_status = "COMPILATION_ERROR"
+                comp_error = batch.get("compiler_error", "Compilation failed.")
+                prob_score = 0.0
+                avg_exec_ms = batch.get("execution_time_ms", 0.0)
+            else:
+                compiled_ok = True
+                total_exec_ms = 0.0
+                for tc, run_res in zip(test_cases, batch["results"]):
+                    total_exec_ms += run_res.get("execution_time_ms", 0.0)
+                    if not run_res["success"]:
+                        compiled_ok = False
+                        comp_error = run_res.get("compiler_error", "Runtime error.")
+                        break
                     actual = (run_res.get("output") or "").strip()
                     expected = (tc.expected_output or "").strip()
                     if _compare_outputs(actual, expected):
                         passed_tc += 1
+                    elif tc.is_hidden:
+                        hidden_failed += 1
 
-            avg_exec_ms = round(total_exec_ms / max(1, total_tc), 2)
-            if not compiled_ok:
-                prob_status = "COMPILATION_ERROR"
-                prob_score = 0.0
-            else:
-                prob_score = round((passed_tc / total_tc) * score_per_problem, 2)
-                prob_status = "PASSED" if passed_tc == total_tc else ("PARTIAL" if passed_tc > 0 else "FAILED")
+                avg_exec_ms = round(total_exec_ms / max(1, total_tc), 2)
+                static_res = analyze_c_code_structure(code, {
+                    "requires_input": getattr(p, "requires_input", True),
+                    "allows_fixed_output": getattr(p, "allows_fixed_output", False),
+                    "expected_output": p.expected_output,
+                    "sample_output": p.sample_output,
+                })
+                if not compiled_ok:
+                    prob_status = "RUNTIME_ERROR"
+                    prob_score = 0.0
+                elif static_res["is_suspicious"] and (hidden_failed > 0 or passed_tc < total_tc):
+                    is_hardcoded = True
+                    prob_status = "POTENTIALLY_HARDCODED"
+                    prob_score = 0.0
+                else:
+                    prob_score = round((passed_tc / total_tc) * score_per_problem, 2)
+                    prob_status = "PASSED" if passed_tc == total_tc else ("PARTIAL" if passed_tc > 0 else "FAILED")
         else:
             prob_score = 0.0
-            avg_exec_ms = 0.0
 
         total_score += prob_score
 
@@ -288,6 +321,22 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
             execution_time_ms=avg_exec_ms
         )
         db.add(sub)
+        db.flush()
+
+        if static_res is not None:
+            db.add(SubmissionAnalysis(
+                submission_id=sub.id,
+                student_id=request.student_id,
+                problem_id=p.id,
+                status="POTENTIALLY_HARDCODED" if is_hardcoded else ("VALID_SOLUTION" if prob_status == "PASSED" else "WRONG_ANSWER"),
+                hardcoding_risk_score=static_res["hardcoding_risk_score"],
+                has_input_ops=static_res["has_input_ops"],
+                has_static_output=static_res["has_constant_print"],
+                hidden_passed_ratio=1.0 if prob_status == "PASSED" else 0.0,
+                static_analysis_summary=json.dumps(static_res["evidence"]),
+                evidence_notes="; ".join(static_res["evidence"]),
+                review_status="flagged" if is_hardcoded else "approved",
+            ))
 
         breakdown.append({
             "problem_id": p.id,
@@ -297,7 +346,7 @@ def submit_writeup(writeup_id: int, request: SubmitWriteupRequest, db: Session =
             "passed_cases": passed_tc,
             "total_cases": total_tc,
             "status": prob_status,
-            "compiler_error": comp_error if prob_status == "COMPILATION_ERROR" else None
+            "compiler_error": comp_error if prob_status in ("COMPILATION_ERROR", "RUNTIME_ERROR") else None
         })
 
     total_score = min(10.0, max(0.0, round(total_score, 1)))

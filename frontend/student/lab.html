@@ -1475,6 +1475,7 @@
             renderTestCaseResults(evalData.test_case_results);
           }
           if (evalData.ai_feedback && !evalData.ai_feedback.ai_disabled) {
+            if (evalData.ai_feedback.actual_error_line) highlightEditorLine(evalData.ai_feedback.actual_error_line, 'warning');
             renderAIFeedback(evalData.ai_feedback, 'TEST SUITE DIAGNOSTIC GUIDANCE');
           }
         } else {
@@ -1483,6 +1484,9 @@
           runDot.className = 'status-dot offline';
           runStatus.textContent = 'COMPILATION ERROR';
           runStatus.style.color = '#f43f5e';
+          renderWarningsBanner(evalData.warnings || []);
+          const subErrLine = (evalData.ai_feedback && evalData.ai_feedback.actual_error_line) || evalData.line;
+          if (subErrLine) highlightEditorLine(subErrLine, 'error');
           if (typeof Toast !== 'undefined') Toast.error('Submission failed to compile. Check AI Tutor Guidance.');
           if (evalData.ai_feedback && !evalData.ai_feedback.ai_disabled) {
             renderAIFeedback(evalData.ai_feedback, 'SUBMISSION COMPILATION GUIDANCE');

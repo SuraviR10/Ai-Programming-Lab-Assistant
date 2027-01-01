@@ -197,6 +197,8 @@ def run_code(request: RunRequest, db: Session = Depends(get_db)):
 @router.post("/api/submissions")
 @router.post("/api/code/submit")
 def submit_solution(request: SubmitRequest, db: Session = Depends(get_db)):
+    if not request.code or not request.code.strip():
+        raise HTTPException(status_code=400, detail="No C code provided.")
     from services.evaluation_service import evaluate_submission
     result = evaluate_submission(
         problem_id=request.problem_id,
@@ -204,11 +206,18 @@ def submit_solution(request: SubmitRequest, db: Session = Depends(get_db)):
         student_id=request.student_id,
         mode=request.mode
     )
+    if result.get("error") == "Problem not found":
+        raise HTTPException(status_code=404, detail="Problem not found.")
     return result
 
 
 @router.post("/api/feedback")
 def submit_feedback(request: FeedbackRequest, db: Session = Depends(get_db)):
+    if not (1 <= request.difficulty_rating <= 5):
+        raise HTTPException(status_code=400, detail="difficulty_rating must be between 1 and 5.")
+    prob = db.query(Problem).filter(Problem.id == request.problem_id).first()
+    if not prob:
+        raise HTTPException(status_code=404, detail="Problem not found.")
     fb = StudentFeedback(
         student_id=request.student_id,
         problem_id=request.problem_id,

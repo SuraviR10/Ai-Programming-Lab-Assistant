@@ -481,7 +481,16 @@
       const code = cmEditor.getValue();
       const statusEl = document.getElementById('run-status-text');
       const termBox = document.getElementById('terminal-output-box');
+      const runBtn = document.getElementById('btn-run-exam');
 
+      if (!code.trim()) {
+        statusEl.textContent = 'EMPTY CODE';
+        statusEl.style.color = '#fbbf24';
+        termBox.textContent = 'Please write your C solution before running.';
+        return;
+      }
+
+      if (runBtn) runBtn.disabled = true;
       statusEl.textContent = 'COMPILING...';
       statusEl.style.color = '#fbbf24';
       termBox.textContent = 'Compiling solution with GCC MinGW...';
@@ -500,6 +509,8 @@
       } catch (err) {
         statusEl.textContent = 'EXECUTION ERROR';
         termBox.textContent = 'Compiler error: ' + err.message;
+      } finally {
+        if (runBtn) runBtn.disabled = false;
       }
     }
 
@@ -617,10 +628,14 @@
         } else {
           document.getElementById('terminal-output-box').textContent = 'Submission error: ' + (res.detail || 'Failed to submit');
           isSubmitting = false;
+          if (btn) { btn.disabled = false; btn.textContent = 'End & Submit Exam'; }
+          startTimer();
         }
       } catch (err) {
         document.getElementById('terminal-output-box').textContent = 'Submission failed: ' + err.message;
         isSubmitting = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'End & Submit Exam'; }
+        startTimer();
       }
     }
 

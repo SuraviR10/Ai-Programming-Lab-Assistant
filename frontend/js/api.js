@@ -14,10 +14,16 @@ const API = (() => {
     return localStorage.getItem('codeverse_role') || 'student';
   }
 
+  function getToken() {
+    return localStorage.getItem('codeverse_token') || '';
+  }
+
   async function request(endpoint, options = {}) {
     const url = `${BASE_URL}${endpoint}`;
+    const token = getToken();
     const headers = {
       'Content-Type': 'application/json',
+      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
       ...(options.headers || {})
     };
 
@@ -40,12 +46,15 @@ const API = (() => {
   }
 
   // ── Auth API ──
-  async function login(userId, role = 'student') {
+  async function login(userId, role = 'student', password = null) {
+    const body = { user_id: userId, role };
+    if (password) body.password = password;
     const data = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ user_id: userId, role })
+      body: JSON.stringify(body)
     });
     if (data.success) {
+      if (data.access_token) localStorage.setItem('codeverse_token', data.access_token);
       localStorage.setItem('codeverse_user_id', data.user_id);
       localStorage.setItem('codeverse_user_name', data.full_name);
       localStorage.setItem('codeverse_role', data.role);
@@ -57,8 +66,26 @@ const API = (() => {
     return data;
   }
 
+  async function register(userId, fullName, password, email = '', section = 'A') {
+    const data = await request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ user_id: userId, full_name: fullName, password, email, section, role: 'student' })
+    });
+    if (data.success) {
+      if (data.access_token) localStorage.setItem('codeverse_token', data.access_token);
+      localStorage.setItem('codeverse_user_id', data.user_id);
+      localStorage.setItem('codeverse_user_name', data.full_name);
+      localStorage.setItem('codeverse_role', data.role);
+    }
+    return data;
+  }
+
+  async function getCurrentUser() {
+    return await request('/api/auth/me');
+  }
+
   function logout() {
-    ['codeverse_user_id', 'codeverse_user_name', 'codeverse_role', 'codeverse_xp', 'codeverse_streak', 'codeverse_level', 'codeverse_rank'].forEach(k => localStorage.removeItem(k));
+    ['codeverse_token', 'codeverse_user_id', 'codeverse_user_name', 'codeverse_role', 'codeverse_xp', 'codeverse_streak', 'codeverse_level', 'codeverse_rank'].forEach(k => localStorage.removeItem(k));
   }
 
   // ── Problems API ──
@@ -310,8 +337,10 @@ const API = (() => {
 
   async function uploadManual(formData) {
     const url = `${BASE_URL}/api/faculty/manual/upload`;
+    const token = getToken();
     const response = await fetch(url, {
       method: 'POST',
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {},
       body: formData
     });
     if (!response.ok) {
@@ -343,6 +372,8 @@ const API = (() => {
     getStudentId,
     getRole,
     login,
+    register,
+    getCurrentUser,
     logout,
     getProblems,
     getProblem,

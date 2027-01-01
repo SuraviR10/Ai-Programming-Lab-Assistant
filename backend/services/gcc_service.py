@@ -36,12 +36,13 @@ _WINDOWS_GCC_CANDIDATES = [
 ]
 
 
+_MAX_OUTPUT_CHARS = 65536
+
+
 def _build_gcc_env(gcc_path: str | None) -> dict:
     """
     Returns a copy of os.environ with the resolved GCC bin directory prepended to PATH.
-    Prevents Windows 'cannot execute cc1', silent exit-code-1 failures, and DLL mismatches
-    when multiple toolchains (e.g. broken C:\\MinGW\\bin + working C:\\msys64\\ucrt64\\bin)
-    exist or when the server starts without GCC in PATH.
+    Used for invoking GCC (compiler toolchain only — NOT student binaries).
     """
     env = dict(os.environ)
     if gcc_path:
@@ -51,6 +52,69 @@ def _build_gcc_env(gcc_path: str | None) -> dict:
             parts = [p for p in current_path.split(os.pathsep) if p and os.path.normcase(os.path.abspath(p)) != os.path.normcase(os.path.abspath(gcc_bin))]
             env["PATH"] = os.pathsep.join([gcc_bin] + parts)
     return env
+
+
+def _build_sandbox_run_env(gcc_path: str | None, sandbox_dir: str) -> dict:
+    """
+    Returns a minimal allowlisted environment for executing untrusted student binaries.
+    Prevents leaking backend secrets (GROQ_API_KEY, DATABASE_URL, AUTH_SECRET, etc.)
+    via getenv() inside student C programs.
+    """
+    safe_paths = []
+    if gcc_path:
+        gcc_bin = os.path.dirname(os.path.abspath(gcc_path))
+        if gcc_bin and os.path.isdir(gcc_bin):
+            safe_paths.append(gcc_bin)
+
+    if os.name == "nt":
+        sys_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+        safe_paths.extend([os.path.join(sys_root, "System32"), sys_root])
+        return {
+            "SystemRoot": sys_root,
+            "WINDIR": sys_root,
+            "PATH": os.pathsep.join(safe_paths),
+            "TEMP": sandbox_dir,
+            "TMP": sandbox_dir,
+        }
+    else:
+        safe_paths.extend(["/usr/bin", "/bin"])
+        return {
+            "PATH": os.pathsep.join(safe_paths),
+            "TMPDIR": sandbox_dir,
+            "HOME": sandbox_dir,
+        }
+
+
+def _posix_resource_limits(timeout_sec: int):
+    """Returns a preexec_fn applying CPU, memory, and file-size caps on POSIX systems."""
+    if os.name == "nt":
+        return None
+    try:
+        import resource
+
+        def _apply():
+            cpu_limit = max(2, int(timeout_sec) + 1)
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
+            # 256 MB virtual address space cap
+            mem_limit = 256 * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (mem_limit, mem_limit))
+            # 1 MB max file write
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
+            # Limit spawned processes if supported
+            if hasattr(resource, "RLIMIT_NPROC"):
+                resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+
+        return _apply
+    except Exception:
+        return None
+
+
+def _truncate_output(text: str | None) -> str:
+    if not text:
+        return ""
+    if len(text) > _MAX_OUTPUT_CHARS:
+        return text[:_MAX_OUTPUT_CHARS] + "\n...[Output truncated at 64 KB]"
+    return text
 
 
 def _iter_gcc_candidates() -> list[str]:
@@ -407,15 +471,22 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
                 "execution_time_ms": round((time.time() - start_time) * 1000, 2),
             }
 
-        # 2. Execute compiled binary with optional stdin (using gcc_env so runtime DLLs resolve)
+        # 2. Execute compiled binary in an isolated temp directory with a secret-free environment
+        sandbox_dir = os.path.join(target_dir, f"run_{file_id}")
+        os.makedirs(sandbox_dir, exist_ok=True)
+        run_env = _build_sandbox_run_env(gcc_path, sandbox_dir)
         run_kwargs = {
             "capture_output": True,
             "text": True,
             "encoding": "utf-8",
             "errors": "replace",
-            "env": gcc_env,
+            "env": run_env,
+            "cwd": sandbox_dir,
             "timeout": timeout_sec,
         }
+        preexec = _posix_resource_limits(timeout_sec)
+        if preexec is not None:
+            run_kwargs["preexec_fn"] = preexec
         if input_data is not None and input_data != "":
             run_kwargs["input"] = input_data if input_data.endswith("\n") else input_data + "\n"
 
@@ -431,7 +502,7 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
                 err_entries.insert(0, scanf_warn)
             return {
                 "success": False,
-                "compiler_error": f"Runtime Error (exit code {run_result.returncode}): {crash_msg} {(run_result.stderr or '').strip()}".strip(),
+                "compiler_error": f"Runtime Error (exit code {run_result.returncode}): {crash_msg} {_truncate_output(run_result.stderr).strip()}".strip(),
                 "error_type": "runtime",
                 "line": err_line,
                 "errors": err_entries,
@@ -441,8 +512,8 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
 
         return {
             "success": True,
-            "output": (run_result.stdout or "").strip(),
-            "stderr": (run_result.stderr or "").strip(),
+            "output": _truncate_output(run_result.stdout).strip(),
+            "stderr": _truncate_output(run_result.stderr).strip(),
             "return_code": run_result.returncode,
             "warnings": parsed_warnings,
             "execution_time_ms": exec_time,
@@ -510,10 +581,169 @@ def compile_and_run(code: str, input_data: str | None = None, timeout_sec: int =
             "execution_time_ms": 0,
         }
     finally:
-        # Clean up temporary files
+        # Clean up temporary files and isolated sandbox directory
         for p in [src_path, exe_path]:
             try:
                 if os.path.exists(p):
                     os.remove(p)
             except Exception:
                 pass
+        sandbox_dir = os.path.join(target_dir, f"run_{file_id}")
+        if os.path.isdir(sandbox_dir):
+            shutil.rmtree(sandbox_dir, ignore_errors=True)
+
+
+def compile_and_run_multiple(code: str, inputs: list[str | None], timeout_sec: int = 5) -> dict:
+    """
+    Compiles student C code ONCE using the verified GCC toolchain, then executes the
+    compiled binary against each input in an isolated secret-free temp directory.
+    Returns {"compiled": bool, "warnings": [...], "results": [...]} or compile error fields.
+    """
+    target_dir = TEMP_DIR
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except (OSError, PermissionError):
+        target_dir = tempfile.gettempdir()
+
+    file_id = uuid.uuid4().hex
+    src_path = os.path.join(target_dir, f"{file_id}.c")
+    exe_name = f"{file_id}.exe" if os.name == "nt" else file_id
+    exe_path = os.path.join(target_dir, exe_name)
+    sandbox_dir = os.path.join(target_dir, f"run_{file_id}")
+    start_time = time.time()
+    parsed_warnings = []
+
+    try:
+        with open(src_path, "w", encoding="utf-8") as f:
+            f.write(code)
+
+        gcc_info = get_gcc_info()
+        gcc_path = gcc_info.get("path")
+        if not gcc_path:
+            return {
+                "compiled": False,
+                "success": False,
+                "compiler_error": "No working GCC/MinGW compiler found. Please ensure MSYS2 UCRT64 or MinGW-w64 is installed and working (or set GCC_PATH in .env).",
+                "line": None,
+                "errors": [],
+                "warnings": [],
+                "results": [],
+                "execution_time_ms": 0,
+            }
+
+        gcc_env = _build_gcc_env(gcc_path)
+        compile_cmd = [gcc_path, "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path, "-lm"]
+        compile_result = subprocess.run(
+            compile_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=gcc_env, timeout=15
+        )
+        if compile_result.returncode != 0 and "cannot find -lm" in (compile_result.stderr or "").lower():
+            compile_result = subprocess.run(
+                [gcc_path, "-Wall", "-Wextra", "-Wno-unused-parameter", src_path, "-o", exe_path],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=gcc_env, timeout=15
+            )
+
+        diag = parse_gcc_diagnostics((compile_result.stderr or "").strip(), src_path, file_id)
+        parsed_warnings = diag["warnings"]
+
+        if compile_result.returncode != 0:
+            err_text = diag["clean_text"] or (compile_result.stdout or "").strip() or (
+                f"GCC compiler ({gcc_path}) exited with code {compile_result.returncode} without printing an error."
+            )
+            return {
+                "compiled": False,
+                "success": False,
+                "compiler_error": err_text,
+                "line": diag["first_error_line"],
+                "errors": diag["errors"],
+                "warnings": parsed_warnings,
+                "results": [],
+                "execution_time_ms": round((time.time() - start_time) * 1000, 2),
+            }
+
+        os.makedirs(sandbox_dir, exist_ok=True)
+        run_env = _build_sandbox_run_env(gcc_path, sandbox_dir)
+        preexec = _posix_resource_limits(timeout_sec)
+
+        results = []
+        for input_data in inputs:
+            case_start = time.time()
+            try:
+                run_kwargs = {
+                    "capture_output": True,
+                    "text": True,
+                    "encoding": "utf-8",
+                    "errors": "replace",
+                    "env": run_env,
+                    "cwd": sandbox_dir,
+                    "timeout": timeout_sec,
+                }
+                if preexec is not None:
+                    run_kwargs["preexec_fn"] = preexec
+                if input_data is not None and input_data != "":
+                    run_kwargs["input"] = input_data if input_data.endswith("\n") else input_data + "\n"
+
+                run_result = subprocess.run([exe_path], **run_kwargs)
+                exec_ms = round((time.time() - case_start) * 1000, 2)
+                crash_msg = _describe_runtime_exit_code(run_result.returncode)
+                if crash_msg:
+                    scanf_warn = next((w for w in parsed_warnings if "expects argument of type" in (w.get("message") or "").lower() and "scanf" in (w.get("message") or "").lower() or ("expects argument of type" in (w.get("message") or "").lower() and "*'" in (w.get("message") or ""))), None)
+                    err_line = scanf_warn["line"] if scanf_warn else (parsed_warnings[0]["line"] if parsed_warnings else None)
+                    err_entries = [{"line": err_line, "severity": "error", "message": crash_msg}]
+                    if scanf_warn:
+                        err_entries.insert(0, scanf_warn)
+                    results.append({
+                        "success": False,
+                        "compiler_error": f"Runtime Error (exit code {run_result.returncode}): {crash_msg} {_truncate_output(run_result.stderr).strip()}".strip(),
+                        "error_type": "runtime",
+                        "line": err_line,
+                        "errors": err_entries,
+                        "warnings": parsed_warnings,
+                        "execution_time_ms": exec_ms,
+                    })
+                else:
+                    results.append({
+                        "success": True,
+                        "output": _truncate_output(run_result.stdout).strip(),
+                        "stderr": _truncate_output(run_result.stderr).strip(),
+                        "return_code": run_result.returncode,
+                        "warnings": parsed_warnings,
+                        "execution_time_ms": exec_ms,
+                    })
+            except subprocess.TimeoutExpired:
+                results.append({
+                    "success": False,
+                    "compiler_error": f"Execution timed out (Limit: {timeout_sec}s). Your code may contain an infinite loop, crash, or wait for missing input (scanf).",
+                    "error_type": "timeout",
+                    "line": None,
+                    "errors": [],
+                    "warnings": parsed_warnings,
+                    "execution_time_ms": timeout_sec * 1000,
+                })
+
+        return {
+            "compiled": True,
+            "success": True,
+            "warnings": parsed_warnings,
+            "results": results,
+            "execution_time_ms": round((time.time() - start_time) * 1000, 2),
+        }
+    except Exception as e:
+        return {
+            "compiled": False,
+            "success": False,
+            "compiler_error": f"Internal execution error: {str(e)}",
+            "line": None,
+            "errors": [],
+            "warnings": parsed_warnings,
+            "results": [],
+            "execution_time_ms": 0,
+        }
+    finally:
+        for p in (src_path, exe_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except Exception:
+                pass
+        if os.path.isdir(sandbox_dir):
+            shutil.rmtree(sandbox_dir, ignore_errors=True)

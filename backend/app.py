@@ -32,6 +32,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def optional_rbac_middleware(request: Request, call_next):
+    """
+    When ENFORCE_AUTH=true is set in environment, enforces bearer token verification
+    on protected /api/* routes and faculty role on /api/faculty/* routes.
+    """
+    if os.getenv("ENFORCE_AUTH", "").strip().lower() in ("1", "true", "yes"):
+        path = request.url.path
+        public_prefixes = ("/api/health", "/api/auth/login", "/api/auth/register")
+        if path.startswith("/api/") and request.method != "OPTIONS" and not path.startswith(public_prefixes):
+            from fastapi.responses import JSONResponse
+            from routes.auth import verify_access_token
+            auth_header = request.headers.get("authorization", "")
+            if not auth_header.lower().startswith("bearer "):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required."})
+            token = auth_header.split(" ", 1)[1].strip()
+            payload = verify_access_token(token)
+            if not payload:
+                return JSONResponse(status_code=401, content={"detail": "Invalid or expired session token."})
+            if path.startswith("/api/faculty/") and payload.get("role") != "faculty":
+                return JSONResponse(status_code=403, content={"detail": "Faculty role required."})
+    return await call_next(request)
+
 # Mount API Routers
 app.include_router(auth_router)
 app.include_router(problems_router)

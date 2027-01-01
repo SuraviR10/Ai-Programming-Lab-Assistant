@@ -9,7 +9,7 @@ import re
 import json
 from datetime import datetime, timezone
 from database import SessionLocal, Problem, TestCase, Submission, SubmissionAnalysis, LabActivity, User
-from services.gcc_service import compile_and_run
+from services.gcc_service import compile_and_run_multiple
 from services.anti_hardcoding_service import analyze_c_code_structure
 from services.groq_service import analyze_compiler_error, analyze_test_failure, analyze_solution_semantics
 
@@ -52,16 +52,54 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         hidden_passed_count = 0
         compile_warnings = []
 
-        # 1. Execute against all test cases
-        for idx, tc in enumerate(test_cases, 1):
+        # 1. Compile ONCE and execute against all test cases in isolated sandbox
+        batch = compile_and_run_multiple(student_code, [tc.input_data for tc in test_cases])
+        compile_warnings = batch.get("warnings") or []
+
+        if not batch.get("compiled"):
+            sub = Submission(
+                student_id=student_id,
+                problem_id=problem_id,
+                code=student_code,
+                status="failed",
+                score=0.0,
+                passed_test_cases=0,
+                total_test_cases=total_cases,
+                xp_earned=0,
+                mode=mode,
+                execution_time_ms=batch.get("execution_time_ms", 0)
+            )
+            db.add(sub)
+            db.add(LabActivity(student_id=student_id, action="compile_error", details=f"Compilation error on Problem #{problem_id} (line {batch.get('line')})"))
+            db.commit()
+
+            ai_feedback = analyze_compiler_error(
+                student_code=student_code,
+                compiler_error=batch["compiler_error"],
+                line_number=batch.get("line"),
+                mode=mode,
+                parsed_errors=batch.get("errors"),
+                parsed_warnings=compile_warnings
+            )
+
+            return {
+                "success": False,
+                "status": "COMPILATION_ERROR",
+                "compiler_error": batch["compiler_error"],
+                "line": batch.get("line"),
+                "errors": batch.get("errors") or [],
+                "warnings": compile_warnings,
+                "ai_feedback": ai_feedback,
+                "score": 0.0,
+                "passed_test_cases": 0,
+                "total_test_cases": total_cases
+            }
+
+        for idx, (tc, run_res) in enumerate(zip(test_cases, batch["results"]), 1):
             if tc.is_hidden:
                 hidden_total_count += 1
-            run_res = compile_and_run(student_code, input_data=tc.input_data)
-            if idx == 1 and run_res.get("warnings"):
-                compile_warnings = run_res.get("warnings")
 
             if not run_res["success"]:
-                # Save failed compilation submission
                 sub = Submission(
                     student_id=student_id,
                     problem_id=problem_id,
@@ -75,10 +113,9 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
                     execution_time_ms=run_res.get("execution_time_ms", 0)
                 )
                 db.add(sub)
-                db.add(LabActivity(student_id=student_id, action="compile_error", details=f"Compilation error on Problem #{problem_id} (line {run_res.get('line')})"))
+                db.add(LabActivity(student_id=student_id, action="compile_error", details=f"Runtime error on Problem #{problem_id} (line {run_res.get('line')})"))
                 db.commit()
 
-                # Call AI/Smart Error Analyzer with COMPLETE student code and parsed GCC diagnostics
                 ai_feedback = analyze_compiler_error(
                     student_code=student_code,
                     compiler_error=run_res["compiler_error"],
@@ -90,7 +127,7 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
 
                 return {
                     "success": False,
-                    "status": "COMPILATION_ERROR",
+                    "status": "RUNTIME_ERROR" if run_res.get("error_type") in ("runtime", "timeout") else "COMPILATION_ERROR",
                     "compiler_error": run_res["compiler_error"],
                     "line": run_res.get("line"),
                     "errors": run_res.get("errors") or [],
@@ -184,7 +221,11 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         is_hardcoded = False
         final_status = "VALID_SOLUTION"
 
-        if static_analysis["is_suspicious"] and (hidden_failed_count > 0 or not is_completed):
+        if static_analysis["is_suspicious"] and (
+            hidden_failed_count > 0
+            or not is_completed
+            or (hidden_total_count == 0 and ai_analysis.get("classification") in ("HARDCODED", "SUSPICIOUS"))
+        ):
             is_hardcoded = True
             final_status = "POTENTIALLY_HARDCODED"
         elif not is_completed:
@@ -257,6 +298,20 @@ def evaluate_submission(problem_id: int, student_code: str, student_id: str = "S
         db.add(activity)
 
         db.commit()
+
+        # Run real-time structural code similarity check (non-blocking if anything fails)
+        if is_completed and not is_hardcoded:
+            try:
+                from services.code_integrity_service import analyze_and_store_submission_integrity
+                analyze_and_store_submission_integrity(
+                    student_id=student_id,
+                    problem_id=problem_id,
+                    submitted_code=student_code,
+                    submission_id=sub.id,
+                    db=db,
+                )
+            except Exception:
+                pass
 
         # 7. Construct Non-Punitive Educational Feedback Message
         if is_hardcoded:

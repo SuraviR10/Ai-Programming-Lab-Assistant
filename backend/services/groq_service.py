@@ -1212,7 +1212,6 @@ def analyze_test_failure(
                 break
             continue
 
-    fallback["source"] = "heuristic"
     return fallback
 
 
